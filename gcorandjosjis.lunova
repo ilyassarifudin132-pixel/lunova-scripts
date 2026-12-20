@@ -1,5 +1,5 @@
 --[[
-	VERX HUB | v5.1 (auto-adapt semua part) — Hide & Seek Edition
+	VERX HUB | v5.3 (2 ESP preview: avatar radar + kamera lokasi) — Hide & Seek Edition
 	Semua fitur lama dihapus. Fitur sekarang:
 	+ Auto Hide   : cari tempat sembunyi yang sulit dijangkau seeker
 	                (tertutup/terhalang, tidak ada jalur / jalur panjang & banyak lompat, jauh dari seeker)
@@ -42,15 +42,15 @@ local CFG = {
 	BoolSeekerNames = { "Seeker", "IsSeeker", "IsHunter", "Hunter", "Killer", "IsKiller", "IsIt", "Chaser", "IsChaser" },
 	StringRoleNames = { "Role", "Team", "Type", "PlayerRole", "GameRole" },
 	StudsPerMeter = 1 / 0.28,
-	KillRange = 7,          -- jarak (studs) untuk mulai menyerang
-	KillTargetTimeout = 2.5, -- detik sebelum pindah target kalau tidak mati
+	KillRange = 22,         -- jarak (studs) maksimal untuk menembak; lebih jauh -> teleport mendekat
+	KillTargetTimeout = 3.5, -- detik sebelum pindah target kalau tidak mati
 	HideSamples = 320,      -- jumlah titik sampel tempat sembunyi
 	HidePathChecks = 18,    -- jumlah kandidat yang dicek jalur seeker
 	HideRecheck = 6,        -- detik minimal antar hitung ulang spot
 	SaveFile = "VERX_HUB_HideSeek.json",
 }
 
-local State = { AutoHide = false, AutoDetect = false, AutoKill = false, RoleMode = "Auto" }
+local State = { AutoHide = false, AutoDetect = false, AutoKill = false, CamPreview = true, RoleMode = "Auto" }
 
 local function lower(s) return string.lower(tostring(s or "")) end
 local function matchAny(s, list)
@@ -198,19 +198,128 @@ local function hiderList()
 	return out
 end
 
+-- Game prop-hunt: penyembunyi berubah jadi prop (ayam, dll).
+-- targetInfo() mencari bentuk asli target: prop yang di-weld ke karakter, part karakter yang terlihat,
+-- atau object di workspace yang "dimiliki" player itu (nama / attribute / value).
+local infoCache = {}
+local function ownsInst(inst, p)
+	if inst.Name == p.Name or inst.Name == p.DisplayName then return true end
+	local okA, attrs = pcall(function() return inst:GetAttributes() end)
+	if okA and attrs then
+		for _, v in pairs(attrs) do
+			if v == p.Name or v == p.UserId or v == p.DisplayName then return true end
+		end
+	end
+	for _, c in ipairs(inst:GetChildren()) do
+		if c:IsA("ObjectValue") and (c.Value == p or (p.Character and c.Value == p.Character)) then return true end
+		if c:IsA("StringValue") and (c.Value == p.Name or c.Value == p.DisplayName) then return true end
+		if (c:IsA("IntValue") or c:IsA("NumberValue")) and c.Value == p.UserId then return true end
+	end
+	return false
+end
+
+local function findOwnedObject(p)
+	local stack, n = { { Workspace, 0 } }, 0
+	while #stack > 0 do
+		local it = table.remove(stack)
+		local inst, depth = it[1], it[2]
+		for _, c in ipairs(inst:GetChildren()) do
+			n += 1
+			if n > 4000 then return nil end
+			if (c:IsA("Model") or c:IsA("BasePart")) and c ~= p.Character
+				and not (LP.Character and c:IsDescendantOf(LP.Character)) and not Players:GetPlayerFromCharacter(c) then
+				if ownsInst(c, p) then return c end
+			end
+			if depth < 3 and (c:IsA("Folder") or c:IsA("Model")) and not Players:GetPlayerFromCharacter(c) then
+				stack[#stack + 1] = { c, depth + 1 }
+			end
+		end
+	end
+	return nil
+end
+
+local function instCenter(inst)
+	if inst:IsA("BasePart") then return inst.Position end
+	local ok, cf = pcall(function() return (inst:GetBoundingBox()) end)
+	if ok and cf then return cf.Position end
+	local bp = inst:FindFirstChildWhichIsA("BasePart", true)
+	return bp and bp.Position or nil
+end
+
+local function targetInfo(p)
+	local now = os.clock()
+	local c = infoCache[p]
+	if c and now - c.t < 0.25 then return c end
+	local root = rootOf(p)
+	local info = { t = now, pos = root and root.Position or nil, adornee = p.Character, parts = {} }
+	local char = p.Character
+	if root and char then
+		-- 1) prop yang menempel (weld) ke karakter
+		local okC, conn = pcall(function() return root:GetConnectedParts(true) end)
+		local vis = {}
+		if okC then
+			for _, bp in ipairs(conn) do
+				if bp:IsA("BasePart") and not bp:IsDescendantOf(char) and bp.Transparency < 0.9 then vis[#vis + 1] = bp end
+			end
+		end
+		if #vis > 0 then
+			local sum = Vector3.zero
+			for _, bp in ipairs(vis) do sum += bp.Position end
+			info.pos = sum / #vis
+			info.parts = vis
+			info.adornee = vis[1]:FindFirstAncestorOfClass("Model") or vis[1]
+			if info.adornee == char then info.adornee = vis[1] end
+		else
+			-- 2) part karakter yang masih terlihat
+			local cv = {}
+			for _, bp in ipairs(char:GetDescendants()) do
+				if bp:IsA("BasePart") and bp ~= root and bp.Transparency < 0.9 then cv[#cv + 1] = bp end
+			end
+			if #cv > 0 then
+				local sum = Vector3.zero
+				for _, bp in ipairs(cv) do sum += bp.Position end
+				info.pos = sum / #cv
+				for i = 1, math.min(#cv, 5) do info.parts[i] = cv[i] end
+			else
+				-- 3) karakter tak terlihat -> cari object milik player ini di workspace
+				local owned = (c and c.ownedTry and now - c.ownedTry < 2 and c.owned) or findOwnedObject(p)
+				info.ownedTry, info.owned = now, owned
+				if owned and owned.Parent then
+					local cen = instCenter(owned)
+					if cen then
+						info.pos = cen
+						info.adornee = owned
+						if owned:IsA("BasePart") then info.parts[1] = owned
+						else
+							local bp = owned:FindFirstChildWhichIsA("BasePart", true)
+							if bp then info.parts[1] = bp end
+						end
+					end
+				end
+			end
+		end
+	end
+	infoCache[p] = info
+	return info
+end
+local function targetPos(p) local i = targetInfo(p) return i and i.pos end
+
 local function sortByDistance(list)
 	local r = rootOf(LP)
 	if not r then return list end
-	table.sort(list, function(a, b)
-		return (rootOf(a).Position - r.Position).Magnitude < (rootOf(b).Position - r.Position).Magnitude
-	end)
+	local d = {}
+	for _, p in ipairs(list) do
+		local tp = targetPos(p)
+		d[p] = tp and (tp - r.Position).Magnitude or math.huge
+	end
+	table.sort(list, function(a, b) return d[a] < d[b] end)
 	return list
 end
 
 local function nearestSeekerPos()
 	local list = sortByDistance(seekerList())
 	local p = list[1]
-	return p and rootOf(p).Position or nil
+	return p and targetPos(p) or nil
 end
 
 ---------------------------------------------------------------------
@@ -277,7 +386,7 @@ end
 -- WINDOW UTAMA
 ---------------------------------------------------------------------
 local win = N("Frame", {
-	Name = "Main", Size = UDim2.fromOffset(250, 262), Position = UDim2.new(0, 12, 0, 70),
+	Name = "Main", Size = UDim2.fromOffset(250, 318), Position = UDim2.new(0, 12, 0, 70),
 	BackgroundColor3 = T.Panel, BorderSizePixel = 0, Active = true,
 }, gui)
 corner(win, 12)
@@ -342,9 +451,10 @@ addToggle("Auto Hide", "Sembunyi di tempat yang sulit dijangkau seeker", "AutoHi
 end)
 addToggle("Auto Detect Hiding", "ESP & radar player yang sedang sembunyi", "AutoDetect", 2)
 addToggle("Auto Kill", "Otomatis serang player yang bersembunyi", "AutoKill", 3)
+addToggle("ESP Kamera", "Preview kamera lokasi pencari / persembunyi", "CamPreview", 4)
 
 roleBtn = N("TextButton", {
-	Size = UDim2.new(1, 0, 0, 30), BackgroundColor3 = T.Card, LayoutOrder = 4, Text = "",
+	Size = UDim2.new(1, 0, 0, 30), BackgroundColor3 = T.Card, LayoutOrder = 5, Text = "",
 	Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = T.Text,
 }, body)
 corner(roleBtn, 8)
@@ -355,7 +465,7 @@ track(roleBtn.MouseButton1Click:Connect(function()
 end))
 
 statusLbl = N("TextLabel", {
-	Size = UDim2.new(1, 0, 0, 30), BackgroundTransparency = 1, LayoutOrder = 5, Text = "Siap.",
+	Size = UDim2.new(1, 0, 0, 30), BackgroundTransparency = 1, LayoutOrder = 6, Text = "Siap.",
 	Font = Enum.Font.Gotham, TextSize = 11, TextWrapped = true, TextColor3 = T.Muted,
 	TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
 }, body)
@@ -364,7 +474,7 @@ local collapsed = false
 track(minBtn.MouseButton1Click:Connect(function()
 	collapsed = not collapsed
 	body.Visible = not collapsed
-	win.Size = collapsed and UDim2.fromOffset(250, 34) or UDim2.fromOffset(250, 262)
+	win.Size = collapsed and UDim2.fromOffset(250, 34) or UDim2.fromOffset(250, 318)
 	minBtn.Text = collapsed and "+" or "–"
 end))
 track(UIS.InputBegan:Connect(function(i, gp)
@@ -459,12 +569,14 @@ local function setHighlights(set)
 		if not set[p] or not p.Character then h:Destroy() highlights[p] = nil end
 	end
 	for p in pairs(set) do
+		local ad = targetInfo(p).adornee or p.Character
+		if highlights[p] and highlights[p].Adornee ~= ad then highlights[p].Adornee = ad end
 		if p.Character and (not highlights[p] or highlights[p].Parent == nil) then
 			local h = N("Highlight", {
 				FillColor = RED, OutlineColor = Color3.new(1, 1, 1), FillTransparency = 0.6,
 				DepthMode = Enum.HighlightDepthMode.AlwaysOnTop,
 			})
-			h.Adornee = p.Character
+			h.Adornee = ad
 			h.Parent = gui
 			highlights[p] = h
 		end
@@ -473,11 +585,11 @@ end
 
 local stillSince = {}
 local function lastPos(p, now)
-	local r = rootOf(p)
-	if not r then return end
+	local tp = targetPos(p)
+	if not tp then return end
 	local s = stillSince[p]
-	if not s or (s.pos - r.Position).Magnitude > 1.5 then
-		stillSince[p] = { pos = r.Position, t = now }
+	if not s or (s.pos - tp).Magnitude > 1.5 then
+		stillSince[p] = { pos = tp, t = now }
 	end
 end
 
@@ -488,8 +600,8 @@ local function fillMain(p, tagText)
 		return
 	end
 	nameLbl.Text = p.Name
-	local r = rootOf(p)
-	distLbl.Text = r and (metersTo(r.Position) .. "m") or ""
+	local tp = targetPos(p)
+	distLbl.Text = tp and (metersTo(tp) .. "m") or ""
 	tagLbl.Text = tagText or ""
 	local h = humOf(p)
 	if h then
@@ -509,10 +621,10 @@ local function fillRows(list, startIdx)
 	for i = 1, 3 do
 		local p = list[startIdx + i - 1]
 		local row = rows[i]
-		if p and rootOf(p) then
+		if p and targetPos(p) then
 			row.f.Visible = true
 			row.nm.Text = p.Name
-			row.ds.Text = metersTo(rootOf(p).Position) .. "m"
+			row.ds.Text = metersTo(targetPos(p)) .. "m"
 			if row.img:GetAttribute("uid") ~= p.UserId then
 				row.img:SetAttribute("uid", p.UserId)
 				row.img.Image = ""
@@ -525,18 +637,119 @@ local function fillRows(list, startIdx)
 	end
 end
 
+-- ESP PREVIEW #2: kamera lokasi target (pencari / persembunyi)
+local camPanel = N("Frame", {
+	Name = "CamPanel", AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -192, 0.5, 0),
+	Size = UDim2.fromOffset(190, 214), BackgroundColor3 = Color3.fromRGB(219, 232, 245), BorderSizePixel = 0, Visible = false,
+}, gui)
+corner(camPanel, 14)
+N("UIStroke", { Thickness = 3, Color = Color3.fromRGB(56, 72, 96) }, camPanel)
+local camTitle = N("TextLabel", {
+	Size = UDim2.new(1, -16, 0, 26), Position = UDim2.fromOffset(10, 4), BackgroundTransparency = 1,
+	Text = "KAMERA", Font = Enum.Font.FredokaOne, TextSize = 18, TextColor3 = Color3.fromRGB(44, 56, 80),
+	TextXAlignment = Enum.TextXAlignment.Left,
+}, camPanel)
+local camInner = N("Frame", {
+	Size = UDim2.new(1, -16, 1, -40), Position = UDim2.fromOffset(8, 32), BackgroundColor3 = Color3.fromRGB(43, 46, 54), BorderSizePixel = 0, ClipsDescendants = true,
+}, camPanel)
+corner(camInner, 10)
+local vp = N("ViewportFrame", {
+	Size = UDim2.new(1, 0, 1, 0), BackgroundColor3 = Color3.fromRGB(58, 64, 78), Ambient = Color3.fromRGB(150, 150, 160),
+	LightColor = Color3.fromRGB(255, 255, 255), LightDirection = Vector3.new(-1, -2, -1),
+}, camInner)
+local vpCam = N("Camera", { FieldOfView = 60 }, vp)
+vp.CurrentCamera = vpCam
+local vpWorld = N("Model", { Name = "World" }, vp)
+local camName = N("TextLabel", {
+	Size = UDim2.new(1, 0, 0, 18), Position = UDim2.fromOffset(0, 4), BackgroundTransparency = 1, Text = "-",
+	Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = RED, TextStrokeTransparency = 0.4, ZIndex = 3,
+}, camInner)
+local camDist = N("TextLabel", {
+	Size = UDim2.new(1, 0, 0, 18), Position = UDim2.new(0, 0, 1, -20), BackgroundTransparency = 1, Text = "",
+	Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Color3.new(1, 1, 1), TextStrokeTransparency = 0.4, ZIndex = 3,
+}, camInner)
+-- bracket merah di tengah
+local cbox = N("Frame", { Size = UDim2.fromOffset(60, 60), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), BackgroundTransparency = 1, ZIndex = 3 }, camInner)
+do
+	for ax = 0, 1 do for ay = 0, 1 do
+		N("Frame", { Size = UDim2.fromOffset(12, 2), AnchorPoint = Vector2.new(ax, ay), Position = UDim2.new(ax, 0, ay, 0), BackgroundColor3 = RED, BorderSizePixel = 0, ZIndex = 3 }, cbox)
+		N("Frame", { Size = UDim2.fromOffset(2, 12), AnchorPoint = Vector2.new(ax, ay), Position = UDim2.new(ax, 0, ay, 0), BackgroundColor3 = RED, BorderSizePixel = 0, ZIndex = 3 }, cbox)
+	end end
+end
+-- tap untuk ganti zoom
+local zoomIdx, ZOOMS = 2, { 7, 13, 24 }
+local zoomBtn = N("TextButton", { Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Text = "", ZIndex = 4 }, camInner)
+track(zoomBtn.MouseButton1Click:Connect(function() zoomIdx = zoomIdx % #ZOOMS + 1 end))
+
+local camTarget = nil
+local lastWorld, lastCenter = 0, nil
+local function refreshWorld(center)
+	vpWorld:ClearAllChildren()
+	local params = OverlapParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { gui }
+	local parts = Workspace:GetPartBoundsInRadius(center, 55, params)
+	local n = 0
+	for _, bp in ipairs(parts) do
+		if bp:IsA("BasePart") and not bp:IsA("Terrain") and bp.Transparency < 1 then
+			local ok, c = pcall(function() return bp:Clone() end)
+			if ok and c then
+				for _, ch in ipairs(c:GetChildren()) do
+					if ch:IsA("BaseScript") or ch:IsA("Sound") or ch:IsA("ProximityPrompt") or ch:IsA("BillboardGui") or ch:IsA("SurfaceGui") then ch:Destroy() end
+				end
+				c.Anchored = true
+				c.Parent = vpWorld
+				n += 1
+				if n >= 320 then break end
+			end
+		end
+	end
+	lastWorld, lastCenter = os.clock(), center
+end
+
+task.spawn(function()
+	while Hub.Running do
+		task.wait(0.2)
+		if State.CamPreview and camPanel.Visible and camTarget then
+			pcall(function()
+				local info = targetInfo(camTarget)
+				local tp = info and info.pos
+				local me = rootOf(LP)
+				if tp then
+					if not lastCenter or os.clock() - lastWorld > 1.5 or (tp - lastCenter).Magnitude > 25 then
+						refreshWorld(tp)
+					end
+					local dir = Vector3.new(0, 0, 1)
+					if me then
+						local flat = Vector3.new(me.Position.X - tp.X, 0, me.Position.Z - tp.Z)
+						if flat.Magnitude > 0.1 then dir = flat.Unit end
+					end
+					local z = ZOOMS[zoomIdx]
+					local camPos = tp + dir * z + Vector3.new(0, z * 0.4 + 1.5, 0)
+					vpCam.CFrame = CFrame.lookAt(camPos, tp)
+					camName.Text = camTarget.Name
+					camDist.Text = metersTo(tp) .. "m"
+				end
+			end)
+		end
+	end
+end)
+
 -- loop update panel
 task.spawn(function()
 	while Hub.Running do
 		local role = myRole()
 		local now = os.clock()
 		local showPanel, hl = false, {}
+		local camT = nil
 		if role == "hider" and State.AutoHide then
 			-- kamu bersembunyi -> tampilkan PENCARI + jarak
 			showPanel = true
 			panelTitle.Text = "PENCARI"
 			local list = sortByDistance(seekerList())
 			fillMain(list[1], "pencari terdekat")
+			camT = list[1]
+			camTitle.Text = "KAMERA PENCARI"
 			fillRows(list, 2)
 			for _, p in ipairs(list) do hl[p] = true end
 		elseif role == "seeker" and State.AutoDetect then
@@ -547,9 +760,14 @@ task.spawn(function()
 			for _, p in ipairs(list) do lastPos(p, now) hl[p] = true end
 			local s = list[1] and stillSince[list[1]]
 			fillMain(list[1], (s and now - s.t > 2) and "sedang bersembunyi" or "bergerak")
+			camT = list[1]
+			camTitle.Text = "KAMERA PERSEMBUNYI"
 			fillRows(list, 2)
 		end
 		panel.Visible = showPanel
+		camTarget = camT
+		camPanel.Visible = showPanel and State.CamPreview and camT ~= nil
+		if not camPanel.Visible then vpWorld:ClearAllChildren() lastCenter = nil end
 		setHighlights(hl)
 		task.wait(0.2)
 	end
@@ -771,23 +989,21 @@ local function getTool()
 end
 
 local ACTION_WORDS = { "tag", "catch", "kill", "eliminate", "tangkap", "bunuh", "hit", "grab", "find", "found" }
-local function attack(target)
-	local tr = rootOf(target)
-	if not tr then return end
-	local tchar = target.Character
-	-- semua part target (apa pun namanya)
-	local tparts = { tr }
-	if tchar then
-		local c = 0
-		for _, d in ipairs(tchar:GetChildren()) do
-			if d:IsA("BasePart") and d ~= tr then tparts[#tparts + 1] = d c += 1 if c >= 5 then break end end
-		end
+-- Bidik kamera ke target (senjata tembak mengikuti arah kamera)
+local aimPos = nil
+track(RunService.RenderStepped:Connect(function()
+	if aimPos and State.AutoKill then
+		local cam = Workspace.CurrentCamera
+		if cam then cam.CFrame = CFrame.lookAt(cam.CFrame.Position, aimPos) end
 	end
+end))
+
+local function attack(target, info)
+	local tparts = info.parts
 	local tool = getTool()
 	if tool then
 		pcall(function() tool:Activate() end)
 		if firetouchinterest then
-			-- semua part milik tool (Handle atau nama lain)
 			for _, tp in ipairs(tool:GetDescendants()) do
 				if tp:IsA("BasePart") then
 					for _, part in ipairs(tparts) do
@@ -798,32 +1014,35 @@ local function attack(target)
 			end
 		end
 	end
-	-- semua ProximityPrompt / ClickDetector di sekitar target (part apa pun)
+	-- ProximityPrompt / ClickDetector di sekitar bentuk asli target
 	local params = OverlapParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
 	params.FilterDescendantsInstances = { LP.Character or gui }
 	local seen = {}
-	for _, bp in ipairs(Workspace:GetPartBoundsInRadius(tr.Position, 12, params)) do
+	for _, bp in ipairs(Workspace:GetPartBoundsInRadius(info.pos, 8, params)) do
 		for _, ch in ipairs(bp:GetChildren()) do
 			if not seen[ch] then
 				seen[ch] = true
-				local inTarget = tchar and ch:IsDescendantOf(tchar)
-				local near = (bp.Position - tr.Position).Magnitude < 5
+				local owned = info.adornee and ch:IsDescendantOf(info.adornee)
 				if ch:IsA("ProximityPrompt") and ch.Enabled and fireproximityprompt
-					and (inTarget or near or matchAny(ch.ActionText, ACTION_WORDS) or matchAny(ch.Name, ACTION_WORDS)) then
+					and (owned or matchAny(ch.ActionText, ACTION_WORDS) or matchAny(ch.Name, ACTION_WORDS)) then
 					pcall(fireproximityprompt, ch)
-				elseif ch:IsA("ClickDetector") and fireclickdetector and (inTarget or near) then
+				elseif ch:IsA("ClickDetector") and fireclickdetector and owned then
 					pcall(fireclickdetector, ch)
 				end
 			end
 		end
 	end
-	-- klik layar sebagai cadangan
+	-- klik tepat di titik target di layar (kamera sudah dibidik)
 	if tool and VIM then
-		local vp = Workspace.CurrentCamera.ViewportSize
+		local cam = Workspace.CurrentCamera
+		local v = cam:WorldToViewportPoint(info.pos)
+		local vp = cam.ViewportSize
+		local x = math.clamp(v.X, 0, vp.X)
+		local y = math.clamp(v.Y, 0, vp.Y)
 		pcall(function()
-			VIM:SendMouseButtonEvent(vp.X / 2, vp.Y / 2, 0, true, game, 0)
-			VIM:SendMouseButtonEvent(vp.X / 2, vp.Y / 2, 0, false, game, 0)
+			VIM:SendMouseButtonEvent(x, y, 0, true, game, 0)
+			VIM:SendMouseButtonEvent(x, y, 0, false, game, 0)
 		end)
 	end
 end
@@ -832,7 +1051,7 @@ local blacklist = {}
 local curTarget, curSince = nil, 0
 task.spawn(function()
 	while Hub.Running do
-		task.wait(0.12)
+		task.wait(0.1)
 		if State.AutoKill and State.AutoDetect and myRole() == "seeker" and alive(LP) then
 			local now = os.clock()
 			if curTarget and (not alive(curTarget) or not curTarget.Parent) then
@@ -844,28 +1063,34 @@ task.spawn(function()
 			end
 			if not curTarget then
 				for _, p in ipairs(sortByDistance(hiderList())) do
-					if not blacklist[p] or blacklist[p] < now then
+					if (not blacklist[p] or blacklist[p] < now) and targetPos(p) then
 						curTarget, curSince = p, now
 						break
 					end
 				end
 			end
 			local myRoot = rootOf(LP)
-			if curTarget and myRoot then
-				local tr = rootOf(curTarget)
-				if tr then
-					if (tr.Position - myRoot.Position).Magnitude > CFG.KillRange then
-						myRoot.AssemblyLinearVelocity = Vector3.zero
-						myRoot.CFrame = CFrame.lookAt(tr.Position - tr.CFrame.LookVector * 2.5, tr.Position)
-					end
-					attack(curTarget)
-					setStatus("Kill: " .. curTarget.Name)
+			local info = curTarget and targetInfo(curTarget)
+			if curTarget and myRoot and info and info.pos then
+				local d = (info.pos - myRoot.Position).Magnitude
+				local los = not Workspace:Raycast(myRoot.Position + Vector3.new(0, 1.5, 0), info.pos - (myRoot.Position + Vector3.new(0, 1.5, 0)), rayParams())
+				if d > CFG.KillRange or not los then
+					-- dekati target dari sisi kita, jarak ~9 studs, hadap ke target
+					local flat = Vector3.new(myRoot.Position.X - info.pos.X, 0, myRoot.Position.Z - info.pos.Z)
+					flat = flat.Magnitude > 0.1 and flat.Unit or Vector3.new(0, 0, 1)
+					local np = info.pos + flat * 9 + Vector3.new(0, 2, 0)
+					myRoot.AssemblyLinearVelocity = Vector3.zero
+					myRoot.CFrame = CFrame.lookAt(np, Vector3.new(info.pos.X, np.Y, info.pos.Z))
 				end
+				aimPos = info.pos
+				attack(curTarget, info)
+				setStatus("Kill: " .. curTarget.Name)
 			else
+				aimPos = nil
 				setStatus("Tidak ada target.")
 			end
 		else
-			curTarget = nil
+			curTarget, aimPos = nil, nil
 		end
 	end
 end)
