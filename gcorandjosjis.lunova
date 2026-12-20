@@ -1,97 +1,227 @@
 --[[
-	VERX HUB | v5.0 — Break Egg & Steal Edition (Adaptive Auto-Detect)
-	Fitur Lengkap:
-	+ Auto Break (Fast + Auto Slay otomatis nyala & menyesuaikan sistem game)
-	+ Auto Steal (Break dulu sampai pecah/netas -> langsung curi & teleport fast ke Safe Zone)
-	+ Auto Upgrade Trails (otomatis deteksi kotak/booth warna biru / Toko Jalur)
-	+ Auto Sell (otomatis deteksi kotak/booth warna kuning / Toko Shell / Jual)
-	+ Auto Upgrade Sword (otomatis deteksi kotak/booth warna merah / Toko Pedang)
-	+ Auto Training Treadmill (otomatis mencari treadmill milik user VERX HUB sendiri, bukan player lain)
-	+ Auto Upgrade Treadmill (mendeteksi papan/tombol Tingkatkan Treadmill & remote)
-	+ Auto Upgrade Base (mendeteksi papan/tombol Tingkatkan Plot / Base & remote)
-	+ Auto Place Animals (otomatis menempatkan hewan dari inventory/backpack ke slot kosong di plot/base)
-	+ Egg Filter (pilih telur spesifik + Minim Income /s yang dipertahankan & adaptif)
-	+ Biome Filter (scan otomatis biome yang ada di map)
-	+ Boost FPS Ultra (optimasi grafis, partikel, bayangan, tekstur, & render frame rate)
-	+ Fix Bug (nil guard, anti-stuck teleport & loop, koordinasi non-bentrok, safe UI cleanup)
-	+ Config + Auto Save semua settingan user + Auto Execute (Rejoin) + Auto Rejoin (Disconnect)
+	VERX HUB | v5.1 (auto-adapt semua part) — Hide & Seek Edition
+	Semua fitur lama dihapus. Fitur sekarang:
+	+ Auto Hide   : cari tempat sembunyi yang sulit dijangkau seeker
+	                (tertutup/terhalang, tidak ada jalur / jalur panjang & banyak lompat, jauh dari seeker)
+	+ Auto Detect : deteksi player yang sedang sembunyi (ESP tembus tembok) + Auto Kill
+
+	Panel kanan (gaya ESP Preview):
+	+ Kalau kamu SEMBUNYI  -> panel menampilkan avatar PENCARI + jarak dari kamu
+	+ Kalau kamu PENCARI   -> panel menampilkan avatar PLAYER YANG SEDANG SEMBUNYI + jarak
 ]]
 
 local ENV = (getgenv and getgenv()) or _G
 if ENV.__VERX_HUB and ENV.__VERX_HUB.Unload then pcall(ENV.__VERX_HUB.Unload) end
 local Hub = { Conns = {}, Running = true }
 ENV.__VERX_HUB = Hub
-local function track(c)
-	if c then Hub.Conns[#Hub.Conns + 1] = c end
-	return c
-end
+local function track(c) if c then Hub.Conns[#Hub.Conns + 1] = c end return c end
 
 ---------------------------------------------------------------------
--- KONFIGURASI ASET & LAYANAN
+-- LAYANAN
 ---------------------------------------------------------------------
-local ASSETS = {
-	Background = "rbxassetid://105822856932460",
-	Logo = "rbxassetid://85126537006161",
-}
-
 local Players = game:GetService("Players")
-local RS = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local UIS = game:GetService("UserInputService")
-local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
-local TeleportService = game:GetService("TeleportService")
-local Stats = game:GetService("Stats")
-local VU = game:GetService("VirtualUser")
-local GuiService = game:GetService("GuiService")
+local PathfindingService = game:GetService("PathfindingService")
 local HttpService = game:GetService("HttpService")
-local Lighting = game:GetService("Lighting")
-
-local LP = Players.LocalPlayer
-local PG = LP:WaitForChild("PlayerGui")
 local VIM
 pcall(function() VIM = game:GetService("VirtualInputManager") end)
 
+local LP = Players.LocalPlayer
+local PG = LP:WaitForChild("PlayerGui")
+
+---------------------------------------------------------------------
+-- KONFIGURASI (sesuaikan dengan game kalau role tidak terdeteksi)
+---------------------------------------------------------------------
+local CFG = {
+	SeekerWords = { "seek", "hunt", "chase", "chaser", "kill", "murder", "finder", "pencari", "penjaga", "catcher", "tagger", "monster", "beast", "guard", "enemy", "predator" },
+	HiderWords  = { "hid", "surviv", "runner", "sembunyi", "prey", "civilian", "victim", "escape" },
+	WeaponWords = { "knife", "sword", "net", "catch", "tag", "bat", "axe", "hammer", "weapon", "pisau", "pedang", "scythe", "claw" },
+	-- Nama Attribute / Value di Player atau Character yang menandakan role
+	BoolSeekerNames = { "Seeker", "IsSeeker", "IsHunter", "Hunter", "Killer", "IsKiller", "IsIt", "Chaser", "IsChaser" },
+	StringRoleNames = { "Role", "Team", "Type", "PlayerRole", "GameRole" },
+	StudsPerMeter = 1 / 0.28,
+	KillRange = 7,          -- jarak (studs) untuk mulai menyerang
+	KillTargetTimeout = 2.5, -- detik sebelum pindah target kalau tidak mati
+	HideSamples = 320,      -- jumlah titik sampel tempat sembunyi
+	HidePathChecks = 18,    -- jumlah kandidat yang dicek jalur seeker
+	HideRecheck = 6,        -- detik minimal antar hitung ulang spot
+	SaveFile = "VERX_HUB_HideSeek.json",
+}
+
+local State = { AutoHide = false, AutoDetect = false, AutoKill = false, RoleMode = "Auto" }
+
 local function lower(s) return string.lower(tostring(s or "")) end
-local function trim(s) return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", "")) end
-local function rootPart()
-	local c = LP.Character
-	if not c or not c.Parent then return nil end
-	return c:FindFirstChild("HumanoidRootPart") or c:FindFirstChildWhichIsA("BasePart")
-end
-local function humanoid()
-	local c = LP.Character
-	return c and c:FindFirstChildOfClass("Humanoid") or nil
-end
-local function hasAny(t, list)
-	if type(t) ~= "string" then return false end
-	for _, w in ipairs(list) do
-		if t:find(w, 1, true) then return true end
-	end
+local function matchAny(s, list)
+	s = lower(s)
+	for _, w in ipairs(list) do if s:find(w, 1, true) then return true end end
 	return false
 end
 
+-- Config save/load
+pcall(function()
+	if readfile and isfile and isfile(CFG.SaveFile) then
+		local d = HttpService:JSONDecode(readfile(CFG.SaveFile))
+		for k, v in pairs(d) do if State[k] ~= nil then State[k] = v end end
+	end
+end)
+local function save()
+	pcall(function() if writefile then writefile(CFG.SaveFile, HttpService:JSONEncode(State)) end end)
+end
+
 ---------------------------------------------------------------------
--- TEMA
+-- HELPER PLAYER
+---------------------------------------------------------------------
+-- support semua jenis part karakter (R6/R15/custom rig)
+local function rootOf(p)
+	local c = p and p.Character
+	if not c then return nil end
+	return c:FindFirstChild("HumanoidRootPart") or c:FindFirstChild("UpperTorso") or c:FindFirstChild("Torso")
+		or c.PrimaryPart or c:FindFirstChild("Head") or c:FindFirstChildWhichIsA("BasePart", true)
+end
+local function humOf(p) local c = p and p.Character return c and c:FindFirstChildOfClass("Humanoid") end
+local function alive(p)
+	local h = humOf(p)
+	if h then return h.Health > 0 and rootOf(p) ~= nil end
+	return rootOf(p) ~= nil
+end
+local function metersTo(pos)
+	local r = rootOf(LP)
+	if not r then return 0 end
+	return math.floor((r.Position - pos).Magnitude / CFG.StudsPerMeter + 0.5)
+end
+
+local function textRole(str)
+	if matchAny(str, CFG.SeekerWords) then return "seeker" end
+	if matchAny(str, CFG.HiderWords) then return "hider" end
+	return nil
+end
+
+-- baca SEMUA attribute & value (nama apa pun) di instance
+local function scanInstRole(inst)
+	if not inst then return nil end
+	local okA, attrs = pcall(function() return inst:GetAttributes() end)
+	if okA and attrs then
+		for name, v in pairs(attrs) do
+			if type(v) == "boolean" then
+				local nr = textRole(name)
+				if nr == "seeker" then return v and "seeker" or "hider" end
+				if nr == "hider" and v then return "hider" end
+			elseif type(v) == "string" then
+				local r = textRole(v)
+				if r and (textRole(name) or table.find(CFG.StringRoleNames, name)) then return r end
+			end
+		end
+	end
+	for _, ch in ipairs(inst:GetChildren()) do
+		if ch:IsA("BoolValue") then
+			local nr = textRole(ch.Name)
+			if nr == "seeker" then return ch.Value and "seeker" or "hider" end
+			if nr == "hider" and ch.Value then return "hider" end
+		elseif ch:IsA("StringValue") then
+			local r = textRole(ch.Value)
+			if r and (textRole(ch.Name) or table.find(CFG.StringRoleNames, ch.Name)) then return r end
+		end
+	end
+	return nil
+end
+
+local function hasWeapon(p)
+	local function check(c)
+		if not c then return false end
+		for _, t in ipairs(c:GetChildren()) do
+			if t:IsA("Tool") and matchAny(t.Name, CFG.WeaponWords) then return true end
+		end
+		return false
+	end
+	return check(p.Character) or check(p:FindFirstChildOfClass("Backpack"))
+end
+
+-- 2 tim berbeda ukuran -> tim lebih kecil = seeker
+local function teamMinority(p)
+	local counts, n = {}, 0
+	for _, pl in ipairs(Players:GetPlayers()) do
+		if pl.Team then
+			if not counts[pl.Team] then counts[pl.Team] = 0 n += 1 end
+			counts[pl.Team] += 1
+		end
+	end
+	if n ~= 2 or not p.Team then return nil end
+	local mine, other = counts[p.Team], nil
+	for t, c in pairs(counts) do if t ~= p.Team then other = c end end
+	if mine and other and mine ~= other then return mine < other and "seeker" or "hider" end
+	return nil
+end
+
+local function roleOf(p)
+	local r = scanInstRole(p) or scanInstRole(p.Character)
+	if r then return r end
+	if p.Team then
+		r = textRole(p.Team.Name)
+		if r then return r end
+	end
+	if hasWeapon(p) then return "seeker" end
+	return teamMinority(p)
+end
+
+local function myRole()
+	if State.RoleMode == "Hider" then return "hider" end
+	if State.RoleMode == "Seeker" then return "seeker" end
+	local r = roleOf(LP)
+	if r then return r end
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= LP and roleOf(p) == "seeker" then return "hider" end
+	end
+	return nil
+end
+
+-- daftar seeker (kalau tidak ada yang terdeteksi -> semua player lain dianggap ancaman)
+local function seekerList()
+	local out = {}
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= LP and alive(p) and roleOf(p) == "seeker" then out[#out + 1] = p end
+	end
+	if #out == 0 then
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p ~= LP and alive(p) then out[#out + 1] = p end
+		end
+	end
+	return out
+end
+
+local function hiderList()
+	local out = {}
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= LP and alive(p) and roleOf(p) ~= "seeker" then out[#out + 1] = p end
+	end
+	return out
+end
+
+local function sortByDistance(list)
+	local r = rootOf(LP)
+	if not r then return list end
+	table.sort(list, function(a, b)
+		return (rootOf(a).Position - r.Position).Magnitude < (rootOf(b).Position - r.Position).Magnitude
+	end)
+	return list
+end
+
+local function nearestSeekerPos()
+	local list = sortByDistance(seekerList())
+	local p = list[1]
+	return p and rootOf(p).Position or nil
+end
+
+---------------------------------------------------------------------
+-- UI DASAR
 ---------------------------------------------------------------------
 local T = {
-	Bg = Color3.fromRGB(10, 14, 28),
-	Panel = Color3.fromRGB(14, 20, 38),
-	Card = Color3.fromRGB(22, 30, 56),
-	CardHi = Color3.fromRGB(32, 44, 78),
-	ToastBg = Color3.fromRGB(28, 30, 38),
-	Line = Color3.fromRGB(255, 255, 255),
-	Text = Color3.fromRGB(240, 244, 255),
-	Muted = Color3.fromRGB(150, 164, 196),
-	Accent = Color3.fromRGB(92, 156, 255),
-	AccentHi = Color3.fromRGB(134, 184, 255),
-	OnAccent = Color3.fromRGB(255, 255, 255),
-	Off = Color3.fromRGB(52, 62, 92),
-	Ok = Color3.fromRGB(88, 206, 134),
-	Warn = Color3.fromRGB(242, 186, 68),
-	Danger = Color3.fromRGB(214, 78, 90),
+	Panel = Color3.fromRGB(14, 20, 38), Card = Color3.fromRGB(22, 30, 56),
+	Text = Color3.fromRGB(240, 244, 255), Muted = Color3.fromRGB(150, 164, 196),
+	Accent = Color3.fromRGB(92, 156, 255), Off = Color3.fromRGB(52, 62, 92),
+	Ok = Color3.fromRGB(88, 206, 134), Danger = Color3.fromRGB(214, 84, 76),
 }
-
 local function N(class, props, parent)
 	local o = Instance.new(class)
 	for k, v in pairs(props or {}) do o[k] = v end
@@ -99,107 +229,12 @@ local function N(class, props, parent)
 	return o
 end
 local function corner(o, r) return N("UICorner", { CornerRadius = UDim.new(0, r or 8) }, o) end
-local function hair(o, tr, col)
-	return N("UIStroke", {
-		Thickness = 1, Color = col or T.Line, Transparency = tr or 0.88,
-		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-	}, o)
-end
-local function tw(o, t, props)
-	if not o or not o.Parent then return nil end
-	local ok, tr = pcall(function()
-		local tween = TweenService:Create(o, TweenInfo.new(t, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), props)
-		tween:Play()
-		return tween
-	end)
-	return ok and tr or nil
-end
 
----------------------------------------------------------------------
--- IKON VEKTOR
----------------------------------------------------------------------
-local Icon = {}
-Icon.shapes = {
-	info = {
-		{ "c", 0.5, 0.5, 0.84, 0.84, 0, false }, { "r", 0.5, 0.6, 0.11, 0.30, 0, true }, { "c", 0.5, 0.3, 0.13, 0.13, 0, true },
-	},
-	sword = {
-		{ "r", 0.5, 0.44, 0.13, 0.66, 45, true }, { "r", 0.34, 0.66, 0.34, 0.10, 45, true }, { "r", 0.25, 0.75, 0.12, 0.24, 45, true },
-	},
-	upgrade = {
-		{ "r", 0.5, 0.58, 0.11, 0.56, 0, true }, { "r", 0.35, 0.34, 0.11, 0.38, 45, true }, { "r", 0.65, 0.34, 0.11, 0.38, -45, true },
-		{ "r", 0.5, 0.9, 0.62, 0.08, 0, true },
-	},
-	paw = {
-		{ "c", 0.5, 0.66, 0.42, 0.34, 0, true }, { "c", 0.2, 0.44, 0.17, 0.2, 0, true }, { "c", 0.4, 0.26, 0.17, 0.21, 0, true },
-		{ "c", 0.6, 0.26, 0.17, 0.21, 0, true }, { "c", 0.8, 0.44, 0.17, 0.2, 0, true },
-	},
-	folder = {
-		{ "r", 0.5, 0.6, 0.88, 0.56, 0, false }, { "r", 0.26, 0.26, 0.36, 0.16, 0, true },
-	},
-	cog = {
-		{ "c", 0.5, 0.5, 0.54, 0.54, 0, false }, { "c", 0.5, 0.5, 0.14, 0.14, 0, true },
-		{ "r", 0.5, 0.1, 0.14, 0.2, 0, true }, { "r", 0.5, 0.9, 0.14, 0.2, 0, true },
-		{ "r", 0.1, 0.5, 0.2, 0.14, 0, true }, { "r", 0.9, 0.5, 0.2, 0.14, 0, true },
-		{ "r", 0.2, 0.2, 0.14, 0.2, -45, true }, { "r", 0.8, 0.2, 0.14, 0.2, 45, true },
-		{ "r", 0.2, 0.8, 0.14, 0.2, 45, true }, { "r", 0.8, 0.8, 0.14, 0.2, -45, true },
-	},
-	close = {
-		{ "r", 0.5, 0.5, 0.11, 0.86, 45, true }, { "r", 0.5, 0.5, 0.11, 0.86, -45, true },
-	},
-	logo = {
-		{ "r", 0.5, 0.5, 0.58, 0.58, 45, false }, { "r", 0.5, 0.5, 0.26, 0.26, 45, true },
-	},
-}
-function Icon.new(parent, key, size, color, z, pos)
-	local th = math.max(1.5, size / 11)
-	local holder = N("Frame", {
-		Size = UDim2.fromOffset(size, size), Position = pos or UDim2.new(), BackgroundTransparency = 1,
-		BorderSizePixel = 0, ZIndex = z or 1,
-	}, parent)
-	local fills, strokes = {}, {}
-	for _, s in ipairs(Icon.shapes[key] or Icon.shapes.logo) do
-		local kind, cx, cy, w, h, rot, filled = s[1], s[2], s[3], s[4], s[5], s[6], s[7]
-		local f = N("Frame", {
-			AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(cx, cy), Size = UDim2.fromScale(w, h),
-			Rotation = rot, BorderSizePixel = 0, ZIndex = z or 1,
-			BackgroundTransparency = filled and 0 or 1, BackgroundColor3 = color,
-		}, holder)
-		N("UICorner", { CornerRadius = UDim.new(kind == "c" and 0.5 or 0.28, 0) }, f)
-		if filled then
-			fills[#fills + 1] = f
-		else
-			strokes[#strokes + 1] = N("UIStroke", { Thickness = th, Color = color, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, f)
-		end
-	end
-	local obj = { frame = holder }
-	function obj.set(c, t)
-		for _, f in ipairs(fills) do
-			if t then tw(f, 0.15, { BackgroundColor3 = c }) else f.BackgroundColor3 = c end
-		end
-		for _, st in ipairs(strokes) do
-			if t then tw(st, 0.15, { Color = c }) else st.Color = c end
-		end
-	end
-	return obj
-end
-
-local RAR_COL = {
-	[1] = Color3.fromRGB(176, 184, 204), [2] = Color3.fromRGB(104, 210, 128), [3] = Color3.fromRGB(86, 160, 255),
-	[4] = Color3.fromRGB(176, 120, 255), [5] = Color3.fromRGB(255, 192, 64), [6] = Color3.fromRGB(255, 108, 156),
-	[7] = Color3.fromRGB(255, 84, 84), [8] = Color3.fromRGB(84, 230, 230), [9] = Color3.fromRGB(255, 232, 150),
-	[10] = Color3.fromRGB(255, 255, 255),
-}
-
----------------------------------------------------------------------
--- SCREENGUI
----------------------------------------------------------------------
 local gui = N("ScreenGui", {
 	Name = "VerxHubGui", ResetOnSpawn = false, DisplayOrder = 999999,
 	IgnoreGuiInset = true, ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 })
 do
-	local mounted = false
 	local targets = {}
 	if type(gethui) == "function" then
 		local ok, h = pcall(gethui)
@@ -211,6 +246,7 @@ do
 		local old = c:FindFirstChild("VerxHubGui")
 		if old then pcall(function() old:Destroy() end) end
 	end
+	local mounted = false
 	for _, c in ipairs(targets) do
 		if pcall(function() gui.Parent = c end) and gui.Parent then mounted = true break end
 	end
@@ -237,3163 +273,621 @@ local function attachDrag(handle, target)
 	end))
 end
 
-local function makeLogo(parent, size, pos, z)
-	local holder = N("Frame", {
-		Size = UDim2.fromOffset(size, size), Position = pos, BackgroundColor3 = T.Card,
-		BorderSizePixel = 0, ZIndex = z,
-	}, parent)
-	corner(holder, math.floor(size * 0.28))
-	local mark = Icon.new(holder, "logo", math.floor(size * 0.6), T.Accent, z + 1, UDim2.fromOffset(math.floor(size * 0.2), math.floor(size * 0.2)))
-	local img = N("ImageLabel", {
-		Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Image = ASSETS.Logo,
-		ScaleType = Enum.ScaleType.Fit, ZIndex = z + 2,
-	}, holder)
-	task.spawn(function()
-		local t0 = os.clock()
-		while Hub.Running and img.Parent and not img.IsLoaded and os.clock() - t0 < 10 do task.wait(0.2) end
-		if img.Parent and img.IsLoaded then mark.frame.Visible = false end
-	end)
-	return holder
-end
-
 ---------------------------------------------------------------------
--- PILL & WINDOW UTAMA
+-- WINDOW UTAMA
 ---------------------------------------------------------------------
-local pill = N("Frame", {
-	Name = "VerxTopBar", Size = UDim2.fromOffset(220, 36), AnchorPoint = Vector2.new(1, 0),
-	Position = UDim2.new(1, -14, 0, 10), BackgroundColor3 = T.Panel, BackgroundTransparency = 0.08,
-	BorderSizePixel = 0, Active = true, ZIndex = 30, Visible = false,
+local win = N("Frame", {
+	Name = "Main", Size = UDim2.fromOffset(250, 262), Position = UDim2.new(0, 12, 0, 70),
+	BackgroundColor3 = T.Panel, BorderSizePixel = 0, Active = true,
 }, gui)
-corner(pill, 999); hair(pill, 0.85)
-attachDrag(pill, pill)
-makeLogo(pill, 24, UDim2.fromOffset(6, 6), 31)
-local pillPerf = N("TextLabel", {
-	Size = UDim2.new(1, -120, 1, 0), Position = UDim2.fromOffset(38, 0), BackgroundTransparency = 1,
-	Text = "-- fps  ·  -- ms", TextColor3 = T.Muted, TextXAlignment = Enum.TextXAlignment.Left,
-	Font = Enum.Font.GothamMedium, TextSize = 11, ZIndex = 31,
-}, pill)
-local pillBtn = N("TextButton", {
-	Size = UDim2.fromOffset(58, 24), Position = UDim2.new(1, -64, 0.5, -12), BackgroundColor3 = T.Accent,
-	Text = "Buka", TextColor3 = T.OnAccent, Font = Enum.Font.GothamBold, TextSize = 11, AutoButtonColor = false, ZIndex = 32,
-}, pill)
-corner(pillBtn, 999)
+corner(win, 12)
+N("UIStroke", { Thickness = 1, Color = Color3.new(1, 1, 1), Transparency = 0.85 }, win)
 
-local BASE_W, BASE_H, SIDE_W = 780, 464, 196
-local win = N("CanvasGroup", {
-	Name = "VerxMainWindow", Visible = false, AnchorPoint = Vector2.new(0.5, 0.5),
-	Size = UDim2.fromOffset(BASE_W, BASE_H), Position = UDim2.fromScale(0.5, 0.5),
-	BackgroundColor3 = T.Bg, BorderSizePixel = 0, GroupTransparency = 1, Active = true, ZIndex = 10,
-}, gui)
-local winScale = N("UIScale", { Scale = 1 }, win)
-corner(win, 14); hair(win, 0.78)
-
-N("ImageLabel", {
-	Name = "Background", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Image = ASSETS.Background,
-	ScaleType = Enum.ScaleType.Crop, ZIndex = 11,
-}, win)
-local shade = N("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = T.Bg, BorderSizePixel = 0, ZIndex = 12 }, win)
-N("UIGradient", {
-	Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.34), NumberSequenceKeypoint.new(0.5, 0.48), NumberSequenceKeypoint.new(1, 0.60),
-	}),
-}, shade)
-
-local sidebar = N("Frame", {
-	Name = "VerxSidebar", Size = UDim2.new(0, SIDE_W, 1, 0), BackgroundColor3 = T.Panel,
-	BackgroundTransparency = 0.34, BorderSizePixel = 0, ZIndex = 14,
-}, win)
-N("Frame", { Size = UDim2.new(0, 1, 1, 0), Position = UDim2.new(1, -1, 0, 0), BackgroundColor3 = T.Line, BackgroundTransparency = 0.93, BorderSizePixel = 0, ZIndex = 15 }, sidebar)
-local brand = N("Frame", { Size = UDim2.new(1, 0, 0, 64), BackgroundTransparency = 1, Active = true, ZIndex = 15 }, sidebar)
-attachDrag(brand, win)
-makeLogo(brand, 34, UDim2.fromOffset(14, 15), 16)
+local header = N("Frame", { Size = UDim2.new(1, 0, 0, 34), BackgroundTransparency = 1, Active = true }, win)
 N("TextLabel", {
-	Size = UDim2.fromOffset(136, 18), Position = UDim2.fromOffset(54, 14), BackgroundTransparency = 1, Text = "VERX HUB | v5.0",
-	TextColor3 = T.Text, TextXAlignment = Enum.TextXAlignment.Left, Font = Enum.Font.GothamBold, TextSize = 13, ZIndex = 16,
-}, brand)
-N("TextLabel", {
-	Size = UDim2.fromOffset(136, 14), Position = UDim2.fromOffset(54, 33), BackgroundTransparency = 1, Text = "Break & Steal Edition",
-	TextColor3 = T.Muted, TextXAlignment = Enum.TextXAlignment.Left, Font = Enum.Font.Gotham, TextSize = 11, ZIndex = 16,
-}, brand)
+	Size = UDim2.new(1, -44, 1, 0), Position = UDim2.fromOffset(12, 0), BackgroundTransparency = 1,
+	Text = "VERX HUB  •  Hide & Seek", Font = Enum.Font.GothamBold, TextSize = 14,
+	TextColor3 = T.Text, TextXAlignment = Enum.TextXAlignment.Left,
+}, header)
+local minBtn = N("TextButton", {
+	Size = UDim2.fromOffset(28, 24), Position = UDim2.new(1, -34, 0, 5), BackgroundColor3 = T.Card,
+	Text = "–", Font = Enum.Font.GothamBold, TextSize = 16, TextColor3 = T.Text, AutoButtonColor = true,
+}, header)
+corner(minBtn, 6)
+attachDrag(header, win)
 
-local tabList = N("ScrollingFrame", {
-	Size = UDim2.new(1, 0, 1, -64 - 44), Position = UDim2.fromOffset(0, 64), BackgroundTransparency = 1, BorderSizePixel = 0,
-	ScrollBarThickness = 2, ScrollBarImageColor3 = T.Accent, ScrollBarImageTransparency = 0.6,
-	AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new(), Active = true, ZIndex = 15,
-}, sidebar)
-N("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, tabList)
-N("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8), PaddingTop = UDim.new(0, 4) }, tabList)
+local body = N("Frame", { Size = UDim2.new(1, 0, 1, -34), Position = UDim2.fromOffset(0, 34), BackgroundTransparency = 1 }, win)
+N("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder, HorizontalAlignment = Enum.HorizontalAlignment.Center }, body)
+N("UIPadding", { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10), PaddingTop = UDim.new(0, 2) }, body)
 
-local foot = N("Frame", { Size = UDim2.new(1, 0, 0, 44), Position = UDim2.new(0, 0, 1, -44), BackgroundTransparency = 1, ZIndex = 15 }, sidebar)
-N("Frame", { Size = UDim2.new(1, -24, 0, 1), Position = UDim2.fromOffset(12, 0), BackgroundColor3 = T.Line, BackgroundTransparency = 0.93, BorderSizePixel = 0, ZIndex = 16 }, foot)
-N("TextLabel", {
-	Size = UDim2.new(1, -32, 1, 0), Position = UDim2.fromOffset(16, 0), BackgroundTransparency = 1, Text = LP.DisplayName,
-	TextColor3 = T.Muted, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
-	Font = Enum.Font.GothamMedium, TextSize = 12, ZIndex = 16,
-}, foot)
+local statusLbl
+local function setStatus(t) if statusLbl then statusLbl.Text = t end end
 
-local content = N("Frame", {
-	Size = UDim2.new(1, -SIDE_W, 1, 0), Position = UDim2.fromOffset(SIDE_W, 0), BackgroundTransparency = 1, ZIndex = 14,
-}, win)
-local topbar = N("Frame", { Size = UDim2.new(1, 0, 0, 56), BackgroundTransparency = 1, Active = true, ZIndex = 15 }, content)
-attachDrag(topbar, win)
-local pageTitle = N("TextLabel", {
-	Size = UDim2.new(1, -170, 0, 22), Position = UDim2.fromOffset(20, 10), BackgroundTransparency = 1, Text = "",
-	TextColor3 = T.Text, TextXAlignment = Enum.TextXAlignment.Left, Font = Enum.Font.GothamBold, TextSize = 17, ZIndex = 16,
-}, topbar)
-local pageSub = N("TextLabel", {
-	Size = UDim2.new(1, -170, 0, 14), Position = UDim2.fromOffset(20, 32), BackgroundTransparency = 1, Text = "",
-	TextColor3 = T.Muted, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
-	Font = Enum.Font.Gotham, TextSize = 11, ZIndex = 16,
-}, topbar)
-local perfLbl = N("TextLabel", {
-	Size = UDim2.fromOffset(110, 20), Position = UDim2.new(1, -156, 0, 18), BackgroundTransparency = 1, Text = "-- fps · -- ms",
-	TextColor3 = T.Muted, TextXAlignment = Enum.TextXAlignment.Right, Font = Enum.Font.GothamMedium, TextSize = 11, ZIndex = 16,
-}, topbar)
-local closeBtn = N("TextButton", {
-	Size = UDim2.fromOffset(28, 28), Position = UDim2.new(1, -44, 0, 14), BackgroundColor3 = T.Card, BackgroundTransparency = 0.3,
-	Text = "", AutoButtonColor = false, ZIndex = 17,
-}, topbar)
-corner(closeBtn, 8)
-local closeIcon = Icon.new(closeBtn, "close", 12, T.Muted, 18, UDim2.fromOffset(8, 8))
-closeBtn.MouseEnter:Connect(function() closeIcon.set(T.Text, true) tw(closeBtn, 0.12, { BackgroundColor3 = T.Danger, BackgroundTransparency = 0 }) end)
-closeBtn.MouseLeave:Connect(function() closeIcon.set(T.Muted, true) tw(closeBtn, 0.12, { BackgroundColor3 = T.Card, BackgroundTransparency = 0.3 }) end)
-
-local panelHolder = N("Frame", {
-	Size = UDim2.new(1, -28, 1, -56 - 28), Position = UDim2.fromOffset(14, 56), BackgroundTransparency = 1, ZIndex = 15,
-}, content)
-
-local statusBar = N("Frame", { Size = UDim2.new(1, -28, 0, 26), Position = UDim2.new(0, 14, 1, -26), BackgroundTransparency = 1, ZIndex = 15 }, content)
-local statusDot = N("Frame", { Size = UDim2.fromOffset(6, 6), Position = UDim2.new(0, 2, 0.5, -3), BackgroundColor3 = T.Accent, BorderSizePixel = 0, ZIndex = 16 }, statusBar)
-corner(statusDot, 999)
-local statusLbl = N("TextLabel", {
-	Size = UDim2.new(1, -18, 1, 0), Position = UDim2.fromOffset(16, 0), BackgroundTransparency = 1, Text = "Siap.",
-	TextColor3 = T.Muted, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
-	Font = Enum.Font.GothamMedium, TextSize = 11, ZIndex = 16,
-}, statusBar)
-
--- TOAST NOTIFIKASI
-local toastHolder = N("Frame", {
-	Name = "VerxToasts", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 56), Size = UDim2.fromOffset(304, 10),
-	AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, ZIndex = 60,
-}, gui)
-N("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder, HorizontalAlignment = Enum.HorizontalAlignment.Right }, toastHolder)
-local toastN, toastLast = 0, {}
-local function notify(title, body, kind, key, cooldown)
-	if not Hub.Running or not toastHolder or not toastHolder.Parent then return end
-	key = key or (tostring(title) .. "|" .. tostring(body))
-	if os.clock() - (toastLast[key] or -100) < (cooldown or 5) then return end
-	toastLast[key] = os.clock()
-	toastN = toastN + 1
-	local kids = toastHolder:GetChildren()
-	local cnt = 0
-	for _, k in ipairs(kids) do if k:IsA("Frame") then cnt = cnt + 1 end end
-	if cnt >= 4 then
-		for _, k in ipairs(kids) do if k:IsA("Frame") then pcall(function() k:Destroy() end) break end end
-	end
-	local card = N("Frame", {
-		Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundColor3 = T.ToastBg,
-		BackgroundTransparency = 0.08, BorderSizePixel = 0, ZIndex = 61, LayoutOrder = toastN,
-	}, toastHolder)
-	corner(card, 16)
-	hair(card, 0.86)
-	local inner = N("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, ZIndex = 62 }, card)
-	N("UIPadding", { PaddingLeft = UDim.new(0, 16), PaddingRight = UDim.new(0, 38), PaddingTop = UDim.new(0, 12), PaddingBottom = UDim.new(0, 12) }, inner)
-	N("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, inner)
+local function addToggle(title, desc, key, order, cb)
+	local row = N("Frame", { Size = UDim2.new(1, 0, 0, 50), BackgroundColor3 = T.Card, LayoutOrder = order }, body)
+	corner(row, 8)
 	N("TextLabel", {
-		Size = UDim2.new(1, 0, 0, 20), BackgroundTransparency = 1, Text = tostring(title),
-		TextColor3 = T.Text, TextXAlignment = Enum.TextXAlignment.Left,
-		TextTruncate = Enum.TextTruncate.AtEnd, Font = Enum.Font.GothamBold, TextSize = 15, ZIndex = 63, LayoutOrder = 1,
-	}, inner)
-	N("TextLabel", {
-		Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Text = tostring(body),
-		TextColor3 = Color3.fromRGB(205, 208, 218), TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
-		TextWrapped = true, Font = Enum.Font.GothamMedium, TextSize = 12, ZIndex = 63, LayoutOrder = 2,
-	}, inner)
-	local x = N("TextButton", {
-		Size = UDim2.fromOffset(24, 24), Position = UDim2.new(1, -32, 0, 8), BackgroundTransparency = 1, Text = "", ZIndex = 64,
-	}, card)
-	Icon.new(x, "close", 10, T.Muted, 65, UDim2.fromOffset(7, 7))
-	x.MouseButton1Click:Connect(function() pcall(function() card:Destroy() end) end)
-	task.delay(6.5, function()
-		if card.Parent then
-			tw(card, 0.25, { BackgroundTransparency = 1 })
-			task.wait(0.28)
-			if card.Parent then pcall(function() card:Destroy() end) end
-		end
-	end)
-end
-local function status(t)
-	if not Hub.Running or not statusLbl or not statusLbl.Parent then return end
-	t = tostring(t)
-	statusLbl.Text = t
-	local tag = lower(t)
-	local bad = tag:find("error", 1, true) or tag:find("gagal", 1, true)
-	local good = tag:find("tersimpan", 1, true) or tag:find("terekam", 1, true) or tag:find("selesai", 1, true)
-		or tag:find("diperbarui", 1, true) or tag:find("dicuri", 1, true) or tag:find("pecah", 1, true)
-		or tag:find("safe zone", 1, true) or tag:find("fps", 1, true) or tag:find("ditempatkan", 1, true)
-	local warn = tag:find("tidak ada", 1, true) or tag:find("tidak ketemu", 1, true) or tag:find("belum", 1, true)
-	if bad or good or warn then
-		local head, body = t:match("^([^:]+):%s*(.+)$")
-		notify(head or "VERX HUB", body or t, bad and "bad" or (good and "ok" or "warn"), (head or "x") .. tostring(body and body:sub(1, 16) or ""), 7)
-	end
-end
-
-local function applyScale()
-	local cam = Workspace.CurrentCamera
-	local vs = cam and cam.ViewportSize or Vector2.new(1280, 720)
-	winScale.Scale = math.clamp(math.min((vs.X - 24) / BASE_W, (vs.Y - 24) / BASE_H, 1), 0.5, 1)
-end
-applyScale()
-do
-	local cam = Workspace.CurrentCamera
-	if cam then track(cam:GetPropertyChangedSignal("ViewportSize"):Connect(applyScale)) end
-end
-
----------------------------------------------------------------------
--- TAB & WIDGET
----------------------------------------------------------------------
-local Tabs, TabCount = {}, 0
-local function makeTab(key, label, sub, icon)
-	TabCount = TabCount + 1
-	local btn = N("TextButton", {
-		Size = UDim2.new(1, 0, 0, 34), BackgroundColor3 = T.Accent, BackgroundTransparency = 1, Text = "",
-		AutoButtonColor = false, ZIndex = 16, LayoutOrder = TabCount,
-	}, tabList)
-	corner(btn, 9)
-	local ico = Icon.new(btn, icon or "logo", 15, T.Muted, 18, UDim2.fromOffset(11, 9))
-	local lbl = N("TextLabel", {
-		Size = UDim2.new(1, -40, 1, 0), Position = UDim2.fromOffset(36, 0), BackgroundTransparency = 1, Text = label,
-		TextColor3 = T.Muted, Font = Enum.Font.GothamMedium, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left,
-		TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 18,
-	}, btn)
-	local bar = N("Frame", {
-		Size = UDim2.fromOffset(3, 18), Position = UDim2.new(0, 0, 0.5, -9), BackgroundColor3 = T.Accent,
-		BorderSizePixel = 0, Visible = false, ZIndex = 17,
-	}, btn)
-	corner(bar, 2)
-	local panel = N("ScrollingFrame", {
-		Name = "Panel_" .. key, Visible = false, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, BorderSizePixel = 0,
-		ScrollBarThickness = 3, ScrollBarImageColor3 = T.Accent, ScrollBarImageTransparency = 0.4,
-		AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new(), ZIndex = 16, Active = true,
-	}, panelHolder)
-	N("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, panel)
-	N("UIPadding", { PaddingRight = UDim.new(0, 8), PaddingBottom = UDim.new(0, 10), PaddingTop = UDim.new(0, 2) }, panel)
-	Tabs[key] = { btn = btn, bar = bar, panel = panel, label = label, sub = sub or "", ico = ico, lbl = lbl }
-	btn.MouseButton1Click:Connect(function() Hub.SwitchTab(key) end)
-	btn.MouseEnter:Connect(function()
-		if not bar.Visible then tw(lbl, 0.12, { TextColor3 = T.Text }) ico.set(T.Text, true) end
-	end)
-	btn.MouseLeave:Connect(function()
-		if not bar.Visible then tw(lbl, 0.12, { TextColor3 = T.Muted }) ico.set(T.Muted, true) end
-	end)
-	return panel
-end
-function Hub.SwitchTab(key)
-	for k, t in pairs(Tabs) do
-		local sel = k == key
-		t.panel.Visible = sel
-		t.bar.Visible = sel
-		tw(t.btn, 0.15, { BackgroundTransparency = sel and 0.8 or 1 })
-		tw(t.lbl, 0.15, { TextColor3 = sel and T.Text or T.Muted })
-		t.ico.set(sel and T.Accent or T.Muted, true)
-	end
-	local t = Tabs[key]
-	pageTitle.Text = t and t.label or ""
-	pageSub.Text = t and t.sub or ""
-end
-
----------------------------------------------------------------------
--- AUTO SAVE SEMUA SETTINGAN USER + CONFIG + AUTO EXECUTE + AUTO REJOIN
----------------------------------------------------------------------
-local Persist = {
-	file = "VERX-HUB/BreakSteal_v50_" .. LP.UserId .. ".json",
-	autoExecFile = "VERX-HUB/AutoExecute_BreakSteal.lua",
-	data = {
-		t = {}, i = {},
-		biomeMain = {},
-		eggFilter = {},
-		customSafeMain = nil,
-		autoRejoin = true, autoExecuteRejoin = true,
-		boostFps = false,
-		lib = {},
-	},
-	counts = {}, pending = {}, last = nil, reg = {},
-	skipInput = { ["Nama config"] = true, ["Tempel kode config"] = true },
-	ok = (type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function") and true or false,
-}
-
-local function serializePos(v3)
-	if typeof(v3) == "Vector3" then
-		return { x = v3.X, y = v3.Y, z = v3.Z }
-	end
-	return nil
-end
-local function deserializePos(tbl)
-	if type(tbl) == "table" and tonumber(tbl.x) and tonumber(tbl.y) and tonumber(tbl.z) then
-		return Vector3.new(tonumber(tbl.x), tonumber(tbl.y), tonumber(tbl.z))
-	end
-	return nil
-end
-
-if Persist.ok then
-	pcall(function()
-		if isfile(Persist.file) then
-			local d = HttpService:JSONDecode(readfile(Persist.file))
-			if type(d) == "table" then
-				for _, k in ipairs({ "t", "i", "biomeMain", "eggFilter", "lib" }) do
-					if type(d[k]) == "table" then Persist.data[k] = d[k] end
-				end
-				if d.customSafeMain ~= nil then Persist.data.customSafeMain = d.customSafeMain end
-				if type(d.autoRejoin) == "boolean" then Persist.data.autoRejoin = d.autoRejoin end
-				if type(d.autoExecuteRejoin) == "boolean" then Persist.data.autoExecuteRejoin = d.autoExecuteRejoin end
-				if type(d.boostFps) == "boolean" then Persist.data.boostFps = d.boostFps end
-			end
-		end
-	end)
-end
-
-function Persist.key(panel, label)
-	local k = tostring(panel.Name) .. "|" .. tostring(label)
-	Persist.counts[k] = (Persist.counts[k] or 0) + 1
-	return k .. "#" .. Persist.counts[k]
-end
-
-function Persist.snapshot()
-	local E = Persist.env
-	if not E then return end
-	local function cp(set)
-		local o = {}
-		for k, v in pairs(set or {}) do if v then o[tostring(k)] = true end end
-		return o
-	end
-	Persist.data.biomeMain = cp(E.Sel.BiomeMain)
-	Persist.data.eggFilter = cp(E.Sel.EggFilter)
-	Persist.data.customSafeMain = serializePos(E.Cfg.CustomSafeMain)
-	Persist.data.autoRejoin = E.Cfg.AutoRejoin and true or false
-	Persist.data.autoExecuteRejoin = E.Cfg.AutoExecuteRejoin and true or false
-	Persist.data.boostFps = E.Cfg.BoostFPS and true or false
-end
-
-local function installAutoExecuteQueue()
-	if not Persist.ok or not (Persist.env and Persist.env.Cfg and Persist.env.Cfg.AutoExecuteRejoin) then return end
-	pcall(function()
-		if type(isfolder) == "function" and type(makefolder) == "function" and not isfolder("VERX-HUB") then
-			makefolder("VERX-HUB")
-		end
-		local payload = string.format([[
-if not game:IsLoaded() then game.Loaded:Wait() end
-task.wait(1.5)
-if isfile and isfile(%q) then
-	local ok, src = pcall(readfile, %q)
-	if ok and type(src) == "string" and #src > 100 then
-		local fn = loadstring(src)
-		if type(fn) == "function" then pcall(fn) end
-	end
-end
-]], Persist.file, Persist.file)
-		if type(writefile) == "function" then
-			writefile(Persist.autoExecFile, payload)
-		end
-		local qtp = (syn and syn.queue_on_teleport) or queue_on_teleport or (fluxus and fluxus.queue_on_teleport)
-		if type(qtp) == "function" then
-			qtp(string.format([[
-if not game:IsLoaded() then game.Loaded:Wait() end
-task.wait(2)
-if isfile and isfile(%q) then
-	local ok, fn = pcall(loadstring, readfile(%q))
-	if ok and type(fn) == "function" then pcall(fn) end
-end
-]], Persist.autoExecFile, Persist.autoExecFile))
-		end
-	end)
-end
-
-function Persist.save(force)
-	if not Persist.ok then return false end
-	local ok = pcall(function()
-		Persist.snapshot()
-		local js = HttpService:JSONEncode(Persist.data)
-		if not force and js == Persist.last then return end
-		if type(isfolder) == "function" and type(makefolder) == "function" and not isfolder("VERX-HUB") then makefolder("VERX-HUB") end
-		writefile(Persist.file, js)
-		Persist.last = js
-	end)
-	installAutoExecuteQueue()
-	return ok
-end
-
-function Persist.start(env)
-	Persist.env = env
-	for _, fn in ipairs(Persist.pending) do pcall(fn) end
-	Persist.pending = {}
-	pcall(function()
-		local d = Persist.data
-		if type(d.biomeMain) == "table" then env.Sel.BiomeMain = d.biomeMain end
-		if type(d.eggFilter) == "table" then env.Sel.EggFilter = d.eggFilter end
-		local sm = deserializePos(d.customSafeMain)
-		if sm then env.Cfg.CustomSafeMain = sm end
-		if type(d.autoRejoin) == "boolean" then env.Cfg.AutoRejoin = d.autoRejoin end
-		if type(d.autoExecuteRejoin) == "boolean" then env.Cfg.AutoExecuteRejoin = d.autoExecuteRejoin end
-		env.Cfg.BoostFPS = false
-	end)
-	installAutoExecuteQueue()
-	task.spawn(function()
-		while Hub.Running do
-			task.wait(2.5)
-			Persist.save(false)
-		end
-	end)
-end
-
-local function rowBase(panel, h)
-	local row = N("Frame", { Size = UDim2.new(1, 0, 0, h), BackgroundColor3 = T.Card, BackgroundTransparency = 0.2, BorderSizePixel = 0, ZIndex = 17 }, panel)
-	corner(row, 10); hair(row, 0.92)
-	row.MouseEnter:Connect(function() tw(row, 0.12, { BackgroundColor3 = T.CardHi }) end)
-	row.MouseLeave:Connect(function() tw(row, 0.12, { BackgroundColor3 = T.Card }) end)
-	return row
-end
-local function addSection(panel, text)
-	local f = N("Frame", { Size = UDim2.new(1, 0, 0, 24), BackgroundTransparency = 1, ZIndex = 17 }, panel)
-	N("TextLabel", {
-		Size = UDim2.new(1, 0, 1, 0), Position = UDim2.fromOffset(2, 4), BackgroundTransparency = 1, Text = string.upper(text),
-		TextColor3 = T.Accent, TextXAlignment = Enum.TextXAlignment.Left, Font = Enum.Font.GothamBold, TextSize = 11, ZIndex = 18,
-	}, f)
-	return f
-end
-local function addLabel(panel, text, h)
-	return N("TextLabel", {
-		Size = UDim2.new(1, 0, 0, h or 30), BackgroundTransparency = 1, Text = text, TextColor3 = T.Muted, TextWrapped = true,
-		TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, Font = Enum.Font.Gotham,
-		TextSize = 12, ZIndex = 18,
-	}, panel)
-end
-local function safeCb(cb, ...)
-	local args = table.pack(...)
-	task.spawn(function()
-		local ok, err = pcall(cb, table.unpack(args, 1, args.n))
-		if not ok and Hub.Running then status("Error: " .. tostring(err)) end
-	end)
-end
-local function addToggle(panel, title, desc, default, cb, persistFlag)
-	local pk = Persist.key(panel, title)
-	local persist = (persistFlag == nil) and true or (persistFlag and true or false)
-	if persist and Persist.data.t[pk] ~= nil then
-		local saved = Persist.data.t[pk] and true or false
-		if saved ~= (default and true or false) then
-			default = saved
-			Persist.pending[#Persist.pending + 1] = function() safeCb(cb, saved) end
-		end
-	end
-	local row = rowBase(panel, desc and 54 or 42)
-	N("TextLabel", {
-		Size = UDim2.new(1, -78, 0, 18), Position = UDim2.fromOffset(14, desc and 9 or 12), BackgroundTransparency = 1, Text = title,
-		TextColor3 = T.Text, TextXAlignment = Enum.TextXAlignment.Left, Font = Enum.Font.GothamMedium, TextSize = 13, ZIndex = 18,
+		Size = UDim2.new(1, -64, 0, 20), Position = UDim2.fromOffset(10, 5), BackgroundTransparency = 1,
+		Text = title, Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = T.Text, TextXAlignment = Enum.TextXAlignment.Left,
 	}, row)
-	if desc then
-		N("TextLabel", {
-			Size = UDim2.new(1, -78, 0, 14), Position = UDim2.fromOffset(14, 29), BackgroundTransparency = 1, Text = desc,
-			TextColor3 = T.Muted, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
-			Font = Enum.Font.Gotham, TextSize = 11, ZIndex = 18,
-		}, row)
-	end
-	local sw = N("TextButton", {
-		Size = UDim2.fromOffset(40, 22), Position = UDim2.new(1, -54, 0.5, -11), Text = "", BackgroundColor3 = T.Off,
-		AutoButtonColor = false, ZIndex = 18,
+	N("TextLabel", {
+		Size = UDim2.new(1, -64, 0, 22), Position = UDim2.fromOffset(10, 24), BackgroundTransparency = 1,
+		Text = desc, Font = Enum.Font.Gotham, TextSize = 10, TextWrapped = true, TextColor3 = T.Muted,
+		TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
 	}, row)
-	corner(sw, 999)
-	local knob = N("Frame", { Size = UDim2.fromOffset(16, 16), Position = UDim2.fromOffset(3, 3), BackgroundColor3 = T.Text, BorderSizePixel = 0, ZIndex = 19 }, sw)
-	corner(knob, 999)
-	local state = default and true or false
-	local obj = {}
+	local sw = N("TextButton", { Size = UDim2.fromOffset(44, 24), Position = UDim2.new(1, -54, 0.5, -12), Text = "", AutoButtonColor = false }, row)
+	corner(sw, 12)
+	local knob = N("Frame", { Size = UDim2.fromOffset(18, 18), BackgroundColor3 = Color3.new(1, 1, 1) }, sw)
+	corner(knob, 9)
 	local function render()
-		tw(sw, 0.15, { BackgroundColor3 = state and T.Accent or T.Off })
-		tw(knob, 0.15, { Position = state and UDim2.fromOffset(21, 3) or UDim2.fromOffset(3, 3), BackgroundColor3 = state and T.OnAccent or T.Text })
+		local on = State[key]
+		sw.BackgroundColor3 = on and T.Accent or T.Off
+		knob.Position = on and UDim2.fromOffset(23, 3) or UDim2.fromOffset(3, 3)
 	end
-	function obj.Set(v, silent)
-		state = v and true or false
-		if persist then
-			Persist.data.t[pk] = state
-			pcall(function() Persist.save(false) end)
-		end
-		render()
-		if not silent then safeCb(cb, state) end
-	end
-	function obj.Get() return state end
-	sw.MouseButton1Click:Connect(function() obj.Set(not state) end)
 	render()
-	if persist then Persist.reg[pk] = { kind = "t", obj = obj } end
-	return obj
-end
-local function addButton(panel, text, cb, primary)
-	local b = N("TextButton", {
-		Size = UDim2.new(1, 0, 0, 36), BackgroundColor3 = primary and T.Accent or T.Card, BackgroundTransparency = primary and 0 or 0.2,
-		Text = text, TextColor3 = primary and T.OnAccent or T.Text, Font = Enum.Font.GothamMedium, TextSize = 12,
-		AutoButtonColor = false, ZIndex = 18,
-	}, panel)
-	corner(b, 10)
-	if not primary then hair(b, 0.88) end
-	b.MouseEnter:Connect(function() tw(b, 0.12, { BackgroundColor3 = primary and T.AccentHi or T.CardHi }) end)
-	b.MouseLeave:Connect(function() tw(b, 0.12, { BackgroundColor3 = primary and T.Accent or T.Card }) end)
-	b.MouseButton1Click:Connect(function() safeCb(cb) end)
-	return b
-end
-local function addInput(panel, label, default, cb, placeholder)
-	local row = rowBase(panel, 42)
-	N("TextLabel", {
-		Size = UDim2.new(0.48, -14, 1, 0), Position = UDim2.fromOffset(14, 0), BackgroundTransparency = 1, Text = label,
-		TextColor3 = T.Text, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
-		Font = Enum.Font.GothamMedium, TextSize = 12, ZIndex = 18,
-	}, row)
-	local tb = N("TextBox", {
-		Size = UDim2.new(0.52, -22, 0, 28), Position = UDim2.new(0.48, 8, 0.5, -14), BackgroundColor3 = T.Bg, BackgroundTransparency = 0.2,
-		Text = tostring(default or ""), PlaceholderText = placeholder or "", TextColor3 = T.Text, PlaceholderColor3 = T.Muted,
-		ClearTextOnFocus = false, Font = Enum.Font.Gotham, TextSize = 12, ZIndex = 18,
-	}, row)
-	corner(tb, 8)
-	local st = hair(tb, 0.88)
-	local pk = Persist.key(panel, label)
-	do
-		local saved = Persist.data.i[pk]
-		if not Persist.skipInput[label] and type(saved) == "string" and saved ~= tb.Text then
-			tb.Text = saved
-			Persist.pending[#Persist.pending + 1] = function() safeCb(cb, saved) end
-		end
-	end
-	tb.Focused:Connect(function() tw(st, 0.12, { Color = T.Accent, Transparency = 0.2 }) end)
-	tb.FocusLost:Connect(function()
-		tw(st, 0.12, { Color = T.Line, Transparency = 0.88 })
-		if not Persist.skipInput[label] then
-			Persist.data.i[pk] = tb.Text
-			pcall(function() Persist.save(false) end)
-		end
-		safeCb(cb, tb.Text)
-	end)
-	if not Persist.skipInput[label] then Persist.reg[pk] = { kind = "i", tb = tb, cb = cb } end
-	return tb
-end
-
----------------------------------------------------------------------
--- STATE & ENGINE (ADAPTIF UNTUK GAME SAAT INI)
----------------------------------------------------------------------
-local State = {
-	AutoBreak = false,
-	AutoSteal = false,
-	UpTrails = false,
-	AutoSell = false,
-	UpSword = false,
-	TrainTreadmill = false,
-	UpTreadmill = false,
-	UpBase = false,
-	PlaceAnimals = false,
-	AntiAFK = false,
-}
-local Delays = {
-	AutoBreak = 0.08,
-	AutoSteal = 0.07,
-	UpTrails = 1.6,
-	AutoSell = 1.6,
-	UpSword = 1.6,
-	TrainTreadmill = 0.16,
-	UpTreadmill = 1.8,
-	UpBase = 1.8,
-	PlaceAnimals = 1.2,
-}
-local Cfg = {
-	NoRobux = true,
-	AutoTP = true,
-	AutoSafeZone = true,
-	BreakFirstBeforeSteal = true,
-	BoostFPS = false,
-	AutoRejoin = true,
-	AutoExecuteRejoin = true,
-	BiomeFilterMain = false,
-	EggFilterEnabled = false,
-	TargetEggName = nil,
-	MinIncome = 0,
-	CustomSafeMain = nil,
-	SpawnPos = nil,
-}
-local RemoteOverride = {}
-local GuardUntil = 0
-local TG = {}
-local Sel = { BiomeMain = {}, EggFilter = {} }
-local Act = { last = {} }
-
-local Loops = {}
-local Stat = {}
-local FNAME = {
-	AutoBreak = "Auto Break (Fast + Auto Slay)",
-	AutoSteal = "Auto Steal (Break -> Curi -> Safe Zone)",
-	UpTrails = "Auto Upgrade Trails (Kotak Biru)",
-	AutoSell = "Auto Sell (Kotak Kuning)",
-	UpSword = "Auto Upgrade Sword (Kotak Merah)",
-	TrainTreadmill = "Auto Training Treadmill (User VERX HUB)",
-	UpTreadmill = "Auto Upgrade Treadmill",
-	UpBase = "Auto Upgrade Base / Plot",
-	PlaceAnimals = "Auto Place Animals",
-}
-
----------------------------------------------------------------------
--- KOORDINATOR AKSI & ANTI-BENTROK (BREAK vs STEAL vs GERAK)
----------------------------------------------------------------------
-local ActionGate = {
-	owner = nil,
-	untilClock = 0,
-	breakTargetPos = nil,
-	breakTargetUntil = 0,
-	stealCooldownPos = {},
-}
-
-local function acquireGate(tag, holdSeconds)
-	local now = os.clock()
-	if ActionGate.owner and ActionGate.owner ~= tag and now < ActionGate.untilClock then
-		return false
-	end
-	ActionGate.owner = tag
-	ActionGate.untilClock = now + (holdSeconds or 0.40)
-	return true
-end
-
-local function releaseGate(tag)
-	if ActionGate.owner == tag then
-		ActionGate.owner = nil
-		ActionGate.untilClock = 0
-	end
-end
-
-local function markBreakActive(pos, sec)
-	if typeof(pos) == "Vector3" then
-		ActionGate.breakTargetPos = pos
-		ActionGate.breakTargetUntil = os.clock() + (sec or 1.4)
-	end
-end
-
-local function isPosBeingBroken(pos)
-	if typeof(pos) ~= "Vector3" or not ActionGate.breakTargetPos then return false end
-	if os.clock() > ActionGate.breakTargetUntil then
-		ActionGate.breakTargetPos = nil
-		return false
-	end
-	return (pos - ActionGate.breakTargetPos).Magnitude <= 14
-end
-
-local function posKey(pos)
-	if typeof(pos) ~= "Vector3" then return "" end
-	return string.format("%d_%d_%d", math.floor(pos.X + 0.5), math.floor(pos.Y + 0.5), math.floor(pos.Z + 0.5))
-end
-
-local function isOnStealCooldown(pos)
-	local k = posKey(pos)
-	if k == "" then return false end
-	local expT = ActionGate.stealCooldownPos[k]
-	if not expT then return false end
-	if os.clock() >= expT then
-		ActionGate.stealCooldownPos[k] = nil
-		return false
-	end
-	return true
-end
-
-local function setStealCooldown(pos, sec)
-	local k = posKey(pos)
-	if k ~= "" then
-		ActionGate.stealCooldownPos[k] = os.clock() + (sec or 4.0)
-	end
-end
-
-local function hit(key)
-	local st = Stat[key]
-	if not st then st = { try = 0, ok = 0 } Stat[key] = st end
-	st.ok = (st.ok or 0) + 1
-end
-local function setLoop(key, on, fn)
-	Loops[key] = (Loops[key] or 0) + 1
-	local id = Loops[key]
-	local was = State[key]
-	State[key] = on
-	if on ~= was then
-		notify(FNAME[key] or key, on and "aktif" or "dimatikan", on and "ok" or nil, "tog" .. key, 0)
-	end
-	if not on then return end
-	task.spawn(function()
-		while Hub.Running and Loops[key] == id do
-			local ok, err = pcall(fn)
-			if not ok and Hub.Running then
-				notify(FNAME[key] or key, tostring(err), "bad", "err" .. key, 8)
-			end
-			task.wait(math.max(0.05, Delays[key] or 0.5))
-		end
-	end)
-end
-
----------------------------------------------------------------------
--- BOOST FPS ULTRA SYSTEM
----------------------------------------------------------------------
-local FPSBoost = {
-	active = false,
-	savedLighting = nil,
-	savedTerrain = nil,
-	savedQualityLevel = nil,
-	touchedParts = setmetatable({}, { __mode = "k" }),
-	touchedEffects = setmetatable({}, { __mode = "k" }),
-	sweepConn = nil,
-	sweepBusy = false,
-}
-
-local function optimizeSingleInstance(d)
-	if not d or not d.Parent then return end
-	if d:IsA("ParticleEmitter") or d:IsA("Trail") or d:IsA("Beam") or d:IsA("Fire") or d:IsA("Smoke") or d:IsA("Sparkles") then
-		if not FPSBoost.touchedEffects[d] then
-			local okE, en = pcall(function() return d.Enabled end)
-			FPSBoost.touchedEffects[d] = { Enabled = okE and en or true }
-		end
-		pcall(function()
-			d.Enabled = false
-			if d:IsA("ParticleEmitter") then
-				d.Rate = 0
-				d.Lifetime = NumberRange.new(0)
-			elseif d:IsA("Trail") or d:IsA("Beam") then
-				d.LightEmission = 0
-				d.WidthScale = NumberSequence.new(0)
-			end
-		end)
-	elseif d:IsA("PointLight") or d:IsA("SurfaceLight") or d:IsA("SpotLight") then
-		if not FPSBoost.touchedEffects[d] then
-			local okE, en = pcall(function() return d.Enabled end)
-			local okB, br = pcall(function() return d.Brightness end)
-			FPSBoost.touchedEffects[d] = { Enabled = okE and en or true, Brightness = okB and br or 1 }
-		end
-		pcall(function()
-			d.Enabled = false
-			d.Brightness = 0
-		end)
-	elseif d:IsA("MeshPart") then
-		if not FPSBoost.touchedParts[d] then
-			FPSBoost.touchedParts[d] = {
-				Material = d.Material,
-				CastShadow = d.CastShadow,
-				TextureID = d.TextureID,
-				RenderFidelity = d.RenderFidelity,
-			}
-		end
-		pcall(function()
-			d.CastShadow = false
-			d.Material = Enum.Material.SmoothPlastic
-			if d.TextureID and d.TextureID ~= "" then d.TextureID = "" end
-			pcall(function() d.RenderFidelity = Enum.RenderFidelity.Performance end)
-		end)
-	elseif d:IsA("BasePart") then
-		if not FPSBoost.touchedParts[d] then
-			FPSBoost.touchedParts[d] = { Material = d.Material, CastShadow = d.CastShadow }
-		end
-		pcall(function()
-			d.CastShadow = false
-			if d.Material ~= Enum.Material.SmoothPlastic and d.Material ~= Enum.Material.Plastic then
-				d.Material = Enum.Material.SmoothPlastic
-			end
-		end)
-	elseif d:IsA("Decal") or d:IsA("Texture") then
-		if not FPSBoost.touchedParts[d] then
-			FPSBoost.touchedParts[d] = { Transparency = d.Transparency }
-		end
-		pcall(function() d.Transparency = 1 end)
-	elseif d:IsA("Clothing") or d:IsA("SurfaceAppearance") then
-		if not FPSBoost.touchedEffects[d] then
-			FPSBoost.touchedEffects[d] = { Parent = d.Parent }
-		end
-		pcall(function() d:Destroy() end)
-	end
-end
-
-local function applyLightingUltra(enable)
-	pcall(function()
-		if enable then
-			if not FPSBoost.savedLighting then
-				FPSBoost.savedLighting = {
-					GlobalShadows = Lighting.GlobalShadows,
-					Brightness = Lighting.Brightness,
-					FogEnd = Lighting.FogEnd,
-					FogStart = Lighting.FogStart,
-					EnvironmentDiffuseScale = Lighting.EnvironmentDiffuseScale,
-					EnvironmentSpecularScale = Lighting.EnvironmentSpecularScale,
-					ShadowSoftness = Lighting.ShadowSoftness,
-				}
-			end
-			Lighting.GlobalShadows = false
-			Lighting.EnvironmentDiffuseScale = 0
-			Lighting.EnvironmentSpecularScale = 0
-			pcall(function() Lighting.ShadowSoftness = 0 end)
-			for _, eff in ipairs(Lighting:GetChildren()) do
-				if eff:IsA("PostEffect") or eff:IsA("Atmosphere") or eff:IsA("BloomEffect") or eff:IsA("BlurEffect") or eff:IsA("SunRaysEffect") or eff:IsA("DepthOfFieldEffect") or eff:IsA("ColorCorrectionEffect") then
-					if not FPSBoost.touchedEffects[eff] then
-						FPSBoost.touchedEffects[eff] = { Enabled = eff.Enabled }
-					end
-					pcall(function() eff.Enabled = false end)
-				end
-			end
-		elseif FPSBoost.savedLighting then
-			Lighting.GlobalShadows = FPSBoost.savedLighting.GlobalShadows
-			Lighting.Brightness = FPSBoost.savedLighting.Brightness
-			Lighting.FogEnd = FPSBoost.savedLighting.FogEnd
-			Lighting.FogStart = FPSBoost.savedLighting.FogStart
-			Lighting.EnvironmentDiffuseScale = FPSBoost.savedLighting.EnvironmentDiffuseScale
-			Lighting.EnvironmentSpecularScale = FPSBoost.savedLighting.EnvironmentSpecularScale
-			pcall(function() Lighting.ShadowSoftness = FPSBoost.savedLighting.ShadowSoftness end)
-		end
-	end)
-end
-
-local function applyTerrainUltra(enable)
-	pcall(function()
-		local terrain = Workspace:FindFirstChildOfClass("Terrain")
-		if not terrain then return end
-		if enable then
-			if not FPSBoost.savedTerrain then
-				FPSBoost.savedTerrain = {
-					WaterWaveSize = terrain.WaterWaveSize,
-					WaterWaveSpeed = terrain.WaterWaveSpeed,
-					WaterReflectance = terrain.WaterReflectance,
-					WaterTransparency = terrain.WaterTransparency,
-					Decoration = terrain.Decoration,
-				}
-			end
-			terrain.WaterWaveSize = 0
-			terrain.WaterWaveSpeed = 0
-			terrain.WaterReflectance = 0
-			terrain.WaterTransparency = 1
-			pcall(function() terrain.Decoration = false end)
-		elseif FPSBoost.savedTerrain then
-			terrain.WaterWaveSize = FPSBoost.savedTerrain.WaterWaveSize
-			terrain.WaterWaveSpeed = FPSBoost.savedTerrain.WaterWaveSpeed
-			terrain.WaterReflectance = FPSBoost.savedTerrain.WaterReflectance
-			terrain.WaterTransparency = FPSBoost.savedTerrain.WaterTransparency
-			pcall(function() terrain.Decoration = FPSBoost.savedTerrain.Decoration end)
-		end
-	end)
-end
-
-local function applyRenderSettingsUltra(enable)
-	pcall(function()
-		if enable then
-			local okQ, qVal = pcall(function() return settings().Rendering.QualityLevel end)
-			if okQ and FPSBoost.savedQualityLevel == nil then
-				FPSBoost.savedQualityLevel = qVal
-			end
-			pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Level01 end)
-			pcall(function() settings().Rendering.MeshPartDetailLevel = Enum.MeshPartDetailLevel.DistanceBased end)
-			if type(setfpscap) == "function" then setfpscap(240) end
-		else
-			if FPSBoost.savedQualityLevel ~= nil then
-				pcall(function() settings().Rendering.QualityLevel = FPSBoost.savedQualityLevel end)
-			end
-		end
-	end)
-end
-
-local function runFullMapSweep()
-	if FPSBoost.sweepBusy or not FPSBoost.active then return end
-	FPSBoost.sweepBusy = true
-	pcall(function()
-		local n = 0
-		for _, d in ipairs(Workspace:GetDescendants()) do
-			if not FPSBoost.active or not Hub.Running then break end
-			n = n + 1
-			if n % 3000 == 0 then task.wait() end
-			optimizeSingleInstance(d)
-		end
-	end)
-	FPSBoost.sweepBusy = false
-end
-
-local function applyBoostFPS(enable)
-	FPSBoost.active = enable and true or false
-	Cfg.BoostFPS = FPSBoost.active
-	if enable then
-		applyLightingUltra(true)
-		applyTerrainUltra(true)
-		applyRenderSettingsUltra(true)
-		task.spawn(runFullMapSweep)
-		if not FPSBoost.sweepConn then
-			FPSBoost.sweepConn = track(task.spawn(function()
-				while Hub.Running do
-					task.wait(12)
-					if FPSBoost.active then
-						applyLightingUltra(true)
-						applyTerrainUltra(true)
-						runFullMapSweep()
-					end
-				end
-			end))
-		end
-		status("Boost FPS Ultra aktif: grafis, partikel, bayangan & terrain dioptimalkan.")
-	else
-		applyLightingUltra(false)
-		applyTerrainUltra(false)
-		applyRenderSettingsUltra(false)
-		pcall(function()
-			for inst, old in pairs(FPSBoost.touchedParts) do
-				if inst and inst.Parent then
-					if inst:IsA("MeshPart") then
-						pcall(function()
-							inst.Material = old.Material
-							inst.CastShadow = old.CastShadow
-							if old.TextureID then inst.TextureID = old.TextureID end
-							if old.RenderFidelity then inst.RenderFidelity = old.RenderFidelity end
-						end)
-					elseif inst:IsA("BasePart") then
-						pcall(function()
-							inst.Material = old.Material
-							inst.CastShadow = old.CastShadow
-						end)
-					elseif inst:IsA("Decal") or inst:IsA("Texture") then
-						pcall(function() inst.Transparency = old.Transparency end)
-					end
-				end
-			end
-			for inst, old in pairs(FPSBoost.touchedEffects) do
-				if inst and inst.Parent then
-					pcall(function()
-						if old.Enabled ~= nil then inst.Enabled = old.Enabled end
-						if old.Brightness ~= nil then inst.Brightness = old.Brightness end
-					end)
-				end
-			end
-		end)
-		status("Boost FPS Ultra dimatikan.")
-	end
-end
-
-track(Workspace.DescendantAdded:Connect(function(d)
-	if not Hub.Running or not FPSBoost.active then return end
-	optimizeSingleInstance(d)
-end))
-
----------------------------------------------------------------------
--- ROBUX GUARD
----------------------------------------------------------------------
-local function robuxText(s)
-	s = lower(s)
-	return (s:find("robux", 1, true) or s:find("r$", 1, true) or s:find("\u{E002}", 1, true) or s:find("gamepass", 1, true)) and true or false
-end
-local function isRobuxInst(d)
-	return (d:GetAttribute("Robux") or d:GetAttribute("IsRobux") or d:GetAttribute("ProductId") or d:GetAttribute("GamePassId")
-		or robuxText(d.Name) or robuxText(tostring(d:GetAttribute("Currency") or ""))) and true or false
-end
-local RC = { blocked = 0, badWords = { "robux", "gamepass", "devproduct", "developerproduct", "promptpurchase", "premium" } }
-RC.active = function()
-	if not Cfg.NoRobux then return false end
-	if os.clock() < GuardUntil then return true end
-	for k, v in pairs(State) do if v and k ~= "AntiAFK" then return true end end
-	return false
-end
-
----------------------------------------------------------------------
--- REMOTE MANAGER (ADAPTIF UNTUK BREAK, SLAY, STEAL, UPGRADE, PLACE)
----------------------------------------------------------------------
-local RM = { cache = {}, tick = -100 }
-local Recorded = {}
-local Learn = { feature = nil, untilT = 0, label = nil }
-local LearnBad = { "ping", "sync", "heartbeat", "analytic", "log", "replicate", "camera", "mouse", "move", "look", "input", "cursor", "position", "rotate", "fps", "voice", "report" }
-
-RM.isRemote = function(d)
-	local c = d.ClassName
-	return c == "RemoteEvent" or c == "RemoteFunction" or c == "UnreliableRemoteEvent"
-end
-RM.all = function(force)
-	if force or os.clock() - RM.tick > 10 then
-		RM.tick = os.clock()
-		RM.cache = {}
-		for _, root in ipairs({ RS, game:GetService("ReplicatedFirst"), Workspace }) do
-			for _, d in ipairs(root:GetDescendants()) do
-				if RM.isRemote(d) then RM.cache[#RM.cache + 1] = d end
-			end
-		end
-	end
-	return RM.cache
-end
-RM.key = function(r) return lower((r.Parent and r.Parent.Name or "") .. "/" .. r.Name) end
-RC.badRemote = function(r)
-	local k = RM.key(r)
-	for _, w in ipairs(RC.badWords) do if k:find(w, 1, true) then return true end end
-	return false
-end
-RM.describe = function(args)
-	local parts = {}
-	for i = 1, math.min(args.n, 6) do
-		local a = args[i]
-		parts[#parts + 1] = typeof(a) == "Instance" and ("<" .. a.Name .. ">") or tostring(a)
-	end
-	if args.n > 6 then parts[#parts + 1] = "..." end
-	return table.concat(parts, ", ")
-end
-local function onRemoteCall(self, m, args)
-	if not Hub.Running then return end
-	local f = Learn.feature
-	if f and os.clock() <= Learn.untilT and RM.isRemote(self) then
-		local k = RM.key(self)
-		for _, x in ipairs(LearnBad) do if k:find(x, 1, true) then return end end
-		Recorded[f] = { remote = self, args = args }
-		Learn.feature = nil
-		local txt = "Terekam (" .. f .. "): " .. self.Name .. " (" .. RM.describe(args) .. ")"
-		if Learn.label and Learn.label.Parent then Learn.label.Text = txt end
-		status(txt)
-	end
-end
-local function ensureHook()
-	if Hub.Hooked then return true end
-	if not (hookmetamethod and getnamecallmethod and newcclosure) then return false end
-	Hub.Hooked = true
-	local MPS = game:GetService("MarketplaceService")
-	local old
-	old = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-		local m = getnamecallmethod()
-		if Hub.Running then
-			if self == MPS and type(m) == "string" and (m:sub(1, 6) == "Prompt" or m:sub(1, 7) == "Perform") and RC.active() then
-				RC.blocked = RC.blocked + 1
-				return
-			end
-			if (m == "FireServer" or m == "InvokeServer") and typeof(self) == "Instance" then
-				local fromGame = not checkcaller or not checkcaller()
-				if fromGame and RC.active() and RC.badRemote(self) then
-					RC.blocked = RC.blocked + 1
-					return
-				end
-				if fromGame and Learn.feature then task.defer(onRemoteCall, self, m, table.pack(...)) end
-			end
-		end
-		if setnamecallmethod then setnamecallmethod(m) end
-		return old(self, ...)
-	end))
-	return true
-end
-pcall(ensureHook)
-pcall(function()
-	if not (hookfunction and newcclosure) then return end
-	local MPS = game:GetService("MarketplaceService")
-	for _, name in ipairs({ "PromptPurchase", "PromptProductPurchase", "PromptGamePassPurchase", "PromptBundlePurchase", "PromptSubscriptionPurchase", "PromptPremiumPurchase", "PromptRobloxPurchase", "PromptThirdPartyPurchase", "PerformPurchase" }) do
-		pcall(function()
-			local f = MPS[name]
-			if type(f) ~= "function" then return end
-			local old
-			old = hookfunction(f, newcclosure(function(...)
-				if Hub.Running and RC.active() then RC.blocked = RC.blocked + 1 return end
-				return old(...)
-			end))
-		end)
-	end
-end)
-
-RM.defs = {
-	AutoBreak = { sets = { { "break", "egg" }, { "hit", "egg" }, { "slay" }, { "damage", "egg" }, { "attack", "egg" }, { "swing" }, { "slash" }, { "break" }, { "egg" } }, ex = { "upgrade", "shop", "buy", "robux", "sell" } },
-	AutoSlay = { sets = { { "auto", "slay" }, { "autoslay" }, { "slay" }, { "swing" }, { "attack" } }, ex = { "upgrade", "shop", "buy", "robux" } },
-	AutoSteal = { sets = { { "steal", "animal" }, { "steal", "pet" }, { "steal" }, { "curi" }, { "mencuri" }, { "grab", "animal" }, { "claim", "animal" } }, ex = { "robux", "gamepass" } },
-	UpTrails = { sets = { { "upgrade", "trail" }, { "trail", "upgrade" }, { "trails" }, { "jalur" } }, ex = { "base", "sword", "treadmill", "sell" } },
-	AutoSell = { sets = { { "sell", "all" }, { "sell", "animal" }, { "sell", "pet" }, { "sell" }, { "jual" }, { "shell" } }, ex = { "upgrade", "sword", "trail", "treadmill", "robux" } },
-	UpSword = { sets = { { "upgrade", "sword" }, { "sword", "upgrade" }, { "buy", "sword" }, { "pedang" }, { "sword" } }, ex = { "base", "trail", "treadmill", "sell" } },
-	TrainTreadmill = { sets = { { "train", "treadmill" }, { "treadmill", "train" }, { "treadmill" }, { "speed", "train" } }, ex = { "upgrade", "buy" } },
-	UpTreadmill = { sets = { { "upgrade", "treadmill" }, { "treadmill", "upgrade" } }, ex = { "base", "sword", "trail", "sell" } },
-	UpBase = { sets = { { "upgrade", "base" }, { "base", "upgrade" }, { "upgrade", "plot" }, { "plot", "upgrade" }, { "expand" }, { "slot" } }, ex = { "sword", "treadmill", "trail", "sell" } },
-	PlaceAnimals = { sets = { { "place", "animal" }, { "place", "pet" }, { "equip", "animal" }, { "equip", "pet" }, { "deploy" }, { "place" }, { "slot" } }, ex = { "upgrade", "sell", "steal", "robux" } },
-}
-RM.pick = function(feature)
-	local ov = RemoteOverride[feature]
-	if ov and ov ~= "" then
-		local lo = lower(ov)
-		for _, r in ipairs(RM.all()) do
-			if lower(r.Name) == lo or lower(r:GetFullName()):find(lo, 1, true) then return r, "manual" end
-		end
-	end
-	local rec = Recorded[feature]
-	if rec and rec.remote and rec.remote.Parent then return rec.remote, "rekaman" end
-	local def = RM.defs[feature]
-	if not def then return nil end
-	local best, bestLen
-	for _, r in ipairs(RM.all()) do
-		local k = RM.key(r)
-		local bad = RC.badRemote(r)
-		for _, x in ipairs(def.ex or {}) do if k:find(x, 1, true) then bad = true break end end
-		if not bad then
-			for _, set in ipairs(def.sets) do
-				local ok = true
-				for _, w in ipairs(set) do if not k:find(w, 1, true) then ok = false break end end
-				if ok and (not bestLen or #r.Name < bestLen) then best, bestLen = r, #r.Name end
-			end
-		end
-	end
-	return best, best and "deteksi" or nil
-end
-RM.fire = function(rem, ...)
-	if not rem or not rem.Parent then return false end
-	if Cfg.NoRobux and RC.badRemote(rem) then return false end
-	if rem.ClassName == "RemoteFunction" then return pcall(rem.InvokeServer, rem, ...) end
-	return pcall(rem.FireServer, rem, ...)
-end
-
----------------------------------------------------------------------
--- PROMPT / GUI / POSISI & TELEPORT ANTI-STUCK HELPERS
----------------------------------------------------------------------
-local PromptCache, PromptTick = {}, -100
-local function prompts(force)
-	if force or os.clock() - PromptTick > 1.2 then
-		PromptTick = os.clock()
-		PromptCache = {}
-		for _, d in ipairs(Workspace:GetDescendants()) do
-			if d:IsA("ProximityPrompt") or d:IsA("ClickDetector") then PromptCache[#PromptCache + 1] = d end
-		end
-	end
-	return PromptCache
-end
-local function textOf(p)
-	local t = p.Name .. " "
-	if p:IsA("ProximityPrompt") then t = t .. p.ActionText .. " " .. p.ObjectText .. " " end
-	local a = p.Parent
-	for _ = 1, 5 do
-		if a and a ~= Workspace then t = t .. a.Name .. " " a = a.Parent end
-	end
-	return lower(t)
-end
-local function posOf(inst)
-	if not inst or not inst.Parent then return nil end
-	if inst:IsA("BasePart") then return inst.Position end
-	if inst:IsA("Attachment") then return inst.WorldPosition end
-	if inst:IsA("Model") then
-		local ok, cf = pcall(function() return inst:GetPivot() end)
-		return ok and cf and cf.Position or nil
-	end
-	local par = inst.Parent
-	if not par then return nil end
-	if par:IsA("BasePart") then return par.Position end
-	if par:IsA("Attachment") then return par.WorldPosition end
-	if par:IsA("Model") then
-		local ok, cf = pcall(function() return par:GetPivot() end)
-		return ok and cf and cf.Position or nil
-	end
-	local bp = par:FindFirstAncestorWhichIsA("BasePart")
-	if bp then return bp.Position end
-	local m = par:FindFirstAncestorOfClass("Model")
-	if m then
-		local ok, cf = pcall(function() return m:GetPivot() end)
-		return ok and cf and cf.Position or nil
-	end
-	return nil
-end
-local function bestPart(inst)
-	if not inst or not inst.Parent then return nil end
-	if inst:IsA("BasePart") then return inst end
-	if inst:IsA("Model") then
-		return inst.PrimaryPart
-			or inst:FindFirstChild("HumanoidRootPart")
-			or inst:FindFirstChild("RootPart")
-			or inst:FindFirstChildWhichIsA("BasePart", true)
-	end
-	if inst.Parent then
-		if inst.Parent:IsA("BasePart") then return inst.Parent end
-		if inst.Parent:IsA("Model") then return bestPart(inst.Parent) end
-	end
-	return inst:FindFirstAncestorWhichIsA("BasePart")
-end
-local function fireObj(p)
-	if not p or not p.Parent then return false end
-	GuardUntil = os.clock() + 2.5
-	if Cfg.NoRobux and (robuxText(textOf(p)) or isRobuxInst(p)) then
-		RC.blocked = RC.blocked + 1
-		return false
-	end
-	if p:IsA("ProximityPrompt") then
-		pcall(function() p.HoldDuration = 0; p.RequiresLineOfSight = false end)
-		if fireproximityprompt then return (pcall(fireproximityprompt, p)) end
-	elseif p:IsA("ClickDetector") and fireclickdetector then
-		return (pcall(fireclickdetector, p))
-	end
-	return false
-end
-
-local lastHit = setmetatable({}, { __mode = "k" })
-local function guiVisible(g)
-	local o = g
-	while o and o ~= PG do
-		if o:IsA("GuiObject") and not o.Visible then return false end
-		if o:IsA("LayerCollector") and not o.Enabled then return false end
-		o = o.Parent
-	end
-	return true
-end
-local function isRobux(btn)
-	if btn:IsA("TextButton") and robuxText(btn.Text) then return true end
-	if btn:IsA("ImageButton") and lower(btn.Image):find("robux", 1, true) then return true end
-	for _, d in ipairs(btn:GetDescendants()) do
-		if (d:IsA("TextLabel") or d:IsA("TextButton")) and robuxText(d.Text) then return true end
-		if d:IsA("ImageLabel") or d:IsA("ImageButton") then
-			local n = lower(d.Name)
-			if n:find("robux", 1, true) or n:find("rbx", 1, true) or lower(d.Image):find("robux", 1, true) then return true end
-		end
-	end
-	return false
-end
-local function screenPos(b)
-	local sg = b:FindFirstAncestorOfClass("ScreenGui")
-	local dy = (sg and sg.IgnoreGuiInset) and 0 or GuiService:GetGuiInset().Y
-	local c = b.AbsolutePosition + b.AbsoluteSize / 2
-	return c.X, c.Y + dy
-end
-local function tapAt(x, y)
-	if not VIM then return false end
-	GuardUntil = os.clock() + 2.5
-	pcall(function() VIM:SendMouseButtonEvent(x, y, 0, true, game, 1) end)
-	if UIS.TouchEnabled then pcall(function() VIM:SendTouchEvent(77, 0, x, y) end) end
-	task.wait(0.02)
-	pcall(function() VIM:SendMouseButtonEvent(x, y, 0, false, game, 1) end)
-	if UIS.TouchEnabled then pcall(function() VIM:SendTouchEvent(77, 2, x, y) end) end
-	return true
-end
-local function clickGui(btn)
-	if not btn or not btn.Parent then return false end
-	if Cfg.NoRobux and isRobux(btn) then RC.blocked = RC.blocked + 1 return false end
-	GuardUntil = os.clock() + 2.5
-	local did = false
-	if getconnections then
-		for _, sig in ipairs({ "Activated", "MouseButton1Click", "MouseButton1Down" }) do
-			pcall(function()
-				for _, c in ipairs(getconnections(btn[sig])) do c:Fire() did = true end
-			end)
-		end
-	end
-	if not did and firesignal then
-		pcall(function() firesignal(btn.MouseButton1Click) did = true end)
-	end
-	if not did and VIM and btn.AbsoluteSize.X > 0 then
-		local x, y = screenPos(btn)
-		did = tapAt(x, y)
-	end
-	return did
-end
-local function rawText(b)
-	local t = b:IsA("TextButton") and b.Text or ""
-	for _, d in ipairs(b:GetDescendants()) do
-		if (d:IsA("TextLabel") or d:IsA("TextButton")) and d.Text ~= "" and guiVisible(d) then t = t .. " " .. d.Text end
-	end
-	return trim(t)
-end
-local function btnText(b)
-	return lower(rawText(b)) .. " " .. lower(b.Name)
-end
-
--- TELEPORT LANGSUNG KE TUJUAN (ANTI-STUCK)
-local StuckTracker = { lastPos = nil, lastTick = 0, stuckCount = 0 }
-
-local function unstuckCharacter()
-	local char = LP.Character
-	local rp = rootPart()
-	local hum = humanoid()
-	pcall(function()
-		if hum then
-			hum.Sit = false
-			hum:ChangeState(Enum.HumanoidStateType.Jumping)
-		end
-		if rp then
-			rp.Anchored = false
-			rp.AssemblyLinearVelocity = Vector3.zero
-			rp.AssemblyAngularVelocity = Vector3.zero
-			rp.CFrame = rp.CFrame + Vector3.new(0, 4.5, 0)
-		end
-		if char then
-			for _, p in ipairs(char:GetDescendants()) do
-				if p:IsA("BasePart") and p.Anchored then p.Anchored = false end
-			end
-		end
-	end)
-end
-
-local function teleportDirect(pos, yOffset)
-	local char = LP.Character
-	local rp = rootPart()
-	local hum = humanoid()
-	if not (rp and pos) or typeof(pos) ~= "Vector3" then return false end
-	if pos.X ~= pos.X or pos.Y ~= pos.Y or pos.Z ~= pos.Z then return false end
-
-	local targetCF = CFrame.new(pos + Vector3.new(0, yOffset or 3, 0))
-	pcall(function()
-		if hum and hum.Sit then hum.Sit = false end
-		rp.Anchored = false
-		rp.AssemblyLinearVelocity = Vector3.zero
-		rp.AssemblyAngularVelocity = Vector3.zero
-		if char then char:PivotTo(targetCF) end
-		rp.CFrame = targetCF
-	end)
-
-	local now = os.clock()
-	if StuckTracker.lastPos and (now - StuckTracker.lastTick) < 1.2 then
-		if (rp.Position - StuckTracker.lastPos).Magnitude < 1.5 and (pos - rp.Position).Magnitude > 12 then
-			StuckTracker.stuckCount = StuckTracker.stuckCount + 1
-			if StuckTracker.stuckCount >= 2 then
-				unstuckCharacter()
-				pcall(function()
-					if char then char:PivotTo(targetCF + Vector3.new(0, 2, 0)) end
-					rp.CFrame = targetCF + Vector3.new(0, 2, 0)
-				end)
-				StuckTracker.stuckCount = 0
-			end
-		else
-			StuckTracker.stuckCount = 0
-		end
-	end
-	StuckTracker.lastPos = rp.Position
-	StuckTracker.lastTick = now
-	return true
-end
-
-local function tpAllowed(key, interval)
-	if os.clock() - (Act.last[key] or 0) < interval then return false end
-	Act.last[key] = os.clock()
-	return true
-end
-
----------------------------------------------------------------------
--- SAFE ZONE DETECTOR & AUTO TELEPORT KE SAFE ZONE (FAST)
----------------------------------------------------------------------
-local SAFE_KW = { "safe", "safezone", "safe_zone", "safe-zone", "lobby", "spawn", "spawns", "spawnlocation", "spawn_location", "sanctuary", "peace", "shield", "base", "plot", "home", "hub" }
-
-local SZ = {
-	mainPos = nil, mainSource = "Belum terdeteksi",
-	tick = -100, scanning = false,
-}
-
-do
-	local function captureSpawn()
-		local sp = Workspace:FindFirstChildWhichIsA("SpawnLocation", true)
-		if sp then
-			local p = posOf(sp)
-			if p then Cfg.SpawnPos = p return end
-		end
-		local rp = rootPart()
-		if rp and not Cfg.SpawnPos then
-			Cfg.SpawnPos = rp.Position
-		end
-	end
-	task.spawn(function() task.wait(1) captureSpawn() end)
-	track(LP.CharacterAdded:Connect(function(ch)
-		StuckTracker.lastPos = nil
-		StuckTracker.stuckCount = 0
-		task.wait(0.6)
-		local hrp = ch:FindFirstChild("HumanoidRootPart")
-		if hrp and not Cfg.SpawnPos then Cfg.SpawnPos = hrp.Position end
+	track(sw.MouseButton1Click:Connect(function()
+		State[key] = not State[key]
+		render(); save()
+		if cb then pcall(cb, State[key]) end
 	end))
 end
 
-local function isOwnedByLocalPlayer(inst)
-	if not inst or not inst.Parent then return false end
-	local uid = tostring(LP.UserId)
-	local pname = lower(LP.Name)
-	local dname = lower(LP.DisplayName)
-	local cur = inst
-	for _ = 1, 7 do
-		if not cur or cur == Workspace then break end
-		local ln = lower(cur.Name)
-		local ownerAttr = tostring(cur:GetAttribute("Owner") or cur:GetAttribute("Player") or cur:GetAttribute("OwnerUserId") or cur:GetAttribute("UserId") or "")
-		if ownerAttr == uid or (pname ~= "" and ln:find(pname, 1, true)) or (dname ~= "" and ln:find(dname, 1, true)) then
-			return true
-		end
-		for _, sub in ipairs(cur:GetChildren()) do
-			if sub:IsA("BillboardGui") or sub:IsA("SurfaceGui") then
-				for _, tl in ipairs(sub:GetDescendants()) do
-					if tl:IsA("TextLabel") and tl.Text ~= "" then
-						local lt = lower(tl.Text)
-						if (pname ~= "" and lt:find(pname, 1, true)) or (dname ~= "" and lt:find(dname, 1, true)) or lt:find("plot kamu", 1, true) or lt:find("your plot", 1, true) or lt:find("your base", 1, true) then
-							return true
-						end
-					end
-				end
-			end
-		end
-		cur = cur.Parent
-	end
-	return false
+local roleBtn
+local function renderRoleBtn()
+	if roleBtn then roleBtn.Text = "Role: " .. State.RoleMode .. "  (tap untuk ganti)" end
 end
 
-local function isOwnedByOtherPlayer(inst)
-	if not inst or not inst.Parent then return false end
-	for _, pl in ipairs(Players:GetPlayers()) do
-		if pl ~= LP then
-			if pl.Character and inst:IsDescendantOf(pl.Character) then return true, pl end
-			local uid = tostring(pl.UserId)
-			local pname = lower(pl.Name)
-			local dname = lower(pl.DisplayName)
-			local cur = inst
-			for _ = 1, 7 do
-				if not cur or cur == Workspace then break end
-				local ln = lower(cur.Name)
-				local ownerAttr = tostring(cur:GetAttribute("Owner") or cur:GetAttribute("Player") or cur:GetAttribute("OwnerUserId") or cur:GetAttribute("UserId") or "")
-				if ownerAttr == uid or (pname ~= "" and ln:find(pname, 1, true)) or (dname ~= "" and ln:find(dname, 1, true)) then
-					return true, pl
-				end
-				cur = cur.Parent
-			end
-		end
-	end
-	return false, nil
-end
-
-SZ.scan = function(force)
-	if SZ.scanning then return end
-	if not force and os.clock() - SZ.tick < 6 then return end
-	SZ.scanning = true
-	SZ.tick = os.clock()
-
-	local bestMain, bestMainScore, bestMainName = nil, -1, nil
-	local n = 0
-	for _, d in ipairs(Workspace:GetDescendants()) do
-		n = n + 1
-		if n % 2500 == 0 then task.wait() end
-		if (d:IsA("BasePart") or d:IsA("Model") or d:IsA("Folder") or d:IsA("SpawnLocation")) and not Players:GetPlayerFromCharacter(d) then
-			local ln = lower(d.Name)
-			if hasAny(ln, SAFE_KW) or d:IsA("SpawnLocation") or d:GetAttribute("SafeZone") == true then
-				local p = posOf(d)
-				if p and p.Magnitude > 0.5 and not isOwnedByOtherPlayer(d) then
-					local sc = 0
-					if isOwnedByLocalPlayer(d) then sc = sc + 160 end
-					if ln:find("safe", 1, true) then sc = sc + 110 end
-					if ln:find("plot", 1, true) or ln:find("base", 1, true) then sc = sc + 65 end
-					if d:IsA("SpawnLocation") or ln:find("spawn", 1, true) or ln:find("lobby", 1, true) then sc = sc + 55 end
-					if d:GetAttribute("SafeZone") == true or d:GetAttribute("IsSafe") == true then sc = sc + 120 end
-					for _, sub in ipairs(d:GetDescendants()) do
-						if sub:IsA("TextLabel") and sub.Text ~= "" then
-							local lt = lower(sub.Text)
-							if lt:find("safe", 1, true) then sc = sc + 90 end
-						end
-					end
-					if sc > bestMainScore then
-						bestMainScore, bestMain, bestMainName = sc, p, d.Name
-					end
-				end
-			end
-		end
-	end
-
-	if Cfg.CustomSafeMain then
-		SZ.mainPos = Cfg.CustomSafeMain
-		SZ.mainSource = "Safe Zone Kustom"
-	elseif bestMain then
-		SZ.mainPos = bestMain
-		SZ.mainSource = bestMainName or "Safe Zone / Plot"
-	elseif Cfg.SpawnPos then
-		SZ.mainPos = Cfg.SpawnPos
-		SZ.mainSource = "Spawn / Posisi Awal"
-	end
-
-	SZ.scanning = false
-end
-
-local function teleportToSafeZoneFast()
-	if not Cfg.AutoSafeZone then return false end
-	SZ.scan(false)
-	local rp = rootPart()
-	if not rp then return false end
-	local target = SZ.mainPos or Cfg.SpawnPos or rp.Position
-	if target and (target - rp.Position).Magnitude > 4 then
-		teleportDirect(target, 3.2)
-		task.wait(0.02)
-		teleportDirect(target, 3.2)
-		return true
-	end
-	return target ~= nil
-end
-
----------------------------------------------------------------------
--- BIOME SCANNER (OTOMATIS SCAN BIOME DI MAP)
----------------------------------------------------------------------
-local BIOME_KW = { "biome", "zone", "area", "region", "island", "world", "realm", "land", "volcano", "lava", "flame", "fire", "desert", "jungle", "forest", "ocean", "ice", "snow", "candy", "magma", "frost", "crystal", "meadow", "savanna", "tundra", "swamp", "canyon", "sky", "void", "hell", "heaven", "sarang", "daun", "batu" }
-
-local BM = { main = {}, tick = -100, scanning = false }
-
-local function cleanBiomeLabel(raw)
-	local s = trim(tostring(raw or ""))
-	if s == "" or #s > 45 then return nil end
-	local ls = lower(s)
-	if ls:find("^%$?[%d%.,]+") or ls:find("/s") or ls:find("hp") or ls:find("lvl") or ls:find("level") or ls:find("dalam:") then
-		return nil
-	end
-	if hasAny(ls, { "upgrade", "tingkatkan", "buy", "beli", "train", "latih", "steal", "curi", "mencuri", "auto slay", "toko" }) then
-		return nil
-	end
-	return s
-end
-
-BM.scan = function(force)
-	if BM.scanning then return end
-	if not force and os.clock() - BM.tick < 6 then return end
-	BM.scanning = true
-	BM.tick = os.clock()
-
-	local mainMap = {}
-	local function addEntry(name, pos, inst)
-		local clean = cleanBiomeLabel(name)
-		if not clean then return end
-		local key = lower(clean)
-		local entry = mainMap[key]
-		if not entry then
-			mainMap[key] = { key = key, name = clean, pos = pos, inst = inst, count = 1 }
-		else
-			entry.count = entry.count + 1
-			if not entry.pos and pos then entry.pos = pos end
-		end
-	end
-
-	local n = 0
-	for _, d in ipairs(Workspace:GetDescendants()) do
-		n = n + 1
-		if n % 2500 == 0 then task.wait() end
-		local ln = lower(d.Name)
-		for _, attr in ipairs({ "Biome", "Zone", "Area", "Region", "World", "Island" }) do
-			local av = d:GetAttribute(attr)
-			if type(av) == "string" and av ~= "" then addEntry(av, posOf(d), d) end
-		end
-		if (d:IsA("Folder") or d:IsA("Model") or d:IsA("BasePart")) and not Players:GetPlayerFromCharacter(d) then
-			if hasAny(ln, BIOME_KW) and not ln:find("egg", 1, true) and not ln:find("telur", 1, true) and not ln:find("animal", 1, true) and not ln:find("treadmill", 1, true) then
-				local p = posOf(d)
-				if p then addEntry(d.Name:gsub("[_%-]+", " "), p, d) end
-			end
-		end
-		if d:IsA("TextLabel") and d.Text ~= "" and #d.Text <= 36 then
-			local lt = lower(d.Text)
-			if hasAny(lt, BIOME_KW) and not lt:find("telur", 1, true) and not lt:find("egg", 1, true) then
-				local g = d:FindFirstAncestorWhichIsA("BillboardGui") or d:FindFirstAncestorWhichIsA("SurfaceGui")
-				local ad = g and (g.Adornee or g.Parent)
-				addEntry(d.Text, posOf(ad), ad or d)
-			end
-		end
-	end
-
-	if next(mainMap) == nil then
-		addEntry("Main Map", rootPart() and rootPart().Position, Workspace)
-	end
-
-	local arr = {}
-	for _, v in pairs(mainMap) do arr[#arr + 1] = v end
-	table.sort(arr, function(a, b) return a.name < b.name end)
-	BM.main = arr
-	BM.scanning = false
-end
-
-BM.posMatchesBiome = function(pos)
-	if not Cfg.BiomeFilterMain then return true end
-	if next(Sel.BiomeMain) == nil then return true end
-	if not pos then return false end
-	local matchedAny = false
-	for _, b in ipairs(BM.main) do
-		if Sel.BiomeMain[b.key] and b.pos then
-			matchedAny = true
-			if (pos - b.pos).Magnitude <= 150 then return true end
-		end
-	end
-	return not matchedAny
-end
-
----------------------------------------------------------------------
--- EGG FINDER + EGG FILTER + INCOME PARSER (DIPERTAHANKAN & ADAPTIF)
----------------------------------------------------------------------
-local rarWords = {
-	{ "titanic", "Titanic", 8 }, { "huge", "Huge", 7 },
-	{ "mythic", "Mitos", 6 }, { "mythical", "Mitos", 6 }, { "mitos", "Mitos", 6 },
-	{ "secret", "Rahasia", 7 }, { "rahasia", "Rahasia", 7 },
-	{ "legendary", "Legendaris", 5 }, { "legendaris", "Legendaris", 5 },
-	{ "epic", "Epik", 4 }, { "epik", "Epik", 4 },
-	{ "rare", "Langka", 3 }, { "langka", "Langka", 3 },
-	{ "uncommon", "Tidak Umum", 2 }, { "tidak umum", "Tidak Umum", 2 },
-	{ "common", "Common", 1 }, { "umum", "Common", 1 },
-	{ "divine", "Ilahi", 8 }, { "celestial", "Surgawi", 9 }, { "godly", "Dewa", 9 }, { "immortal", "Abadi", 10 },
-}
-
-local function detectRarity(str)
-	local s = lower(tostring(str or ""))
-	for _, r in ipairs(rarWords) do
-		if s:find("%f[%a]" .. r[1] .. "%f[%A]") or s:find(r[1], 1, true) then
-			return r[2], r[3]
-		end
-	end
-	return nil, 0
-end
-
-local SUFFIX_MULT = {
-	k = 1e3, m = 1e6, b = 1e9, t = 1e12,
-	qa = 1e15, q = 1e15, qi = 1e18, sx = 1e21, sp = 1e24, oc = 1e27, no = 1e30, dc = 1e33,
-}
-
-local function parseIncomeValue(raw)
-	if type(raw) == "number" then
-		return (raw == raw and raw >= 0) and raw or 0
-	end
-	local s = lower(trim(tostring(raw or "")))
-	if s == "" or s:find("menunggu", 1, true) then return 0 end
-	s = s:gsub("/s.*$", ""):gsub("/sec.*$", ""):gsub("/detik.*$", ""):gsub("per%s*sec.*$", ""):gsub("per%s*second.*$", "")
-	s = s:gsub("%$", ""):gsub("%s+", "")
-	local numStr, suf = s:match("^([%d%.,]+)([a-z]*)$")
-	if not numStr then numStr, suf = s:match("([%d%.,]+)([a-z]*)") end
-	if not numStr then return 0 end
-	if numStr:find(",", 1, true) and numStr:find(".", 1, true) then
-		numStr = numStr:gsub(",", "")
-	elseif numStr:find(",", 1, true) then
-		local afterComma = numStr:match(",(%d+)$")
-		if afterComma and #afterComma == 3 and not numStr:match("^%d+,%d%d%d$") then
-			numStr = numStr:gsub(",", "")
-		else
-			numStr = numStr:gsub(",", ".")
-		end
-	end
-	local val = tonumber(numStr)
-	if not val or val ~= val then return 0 end
-	local mult = (suf and suf ~= "" and SUFFIX_MULT[suf]) or 1
-	return math.max(0, val * mult)
-end
-
-local INCOME_UNITS = {
-	{ 1e33, "Dc" }, { 1e30, "No" }, { 1e27, "Oc" }, { 1e24, "Sp" }, { 1e21, "Sx" },
-	{ 1e18, "Qi" }, { 1e15, "Qa" }, { 1e12, "T" }, { 1e9, "B" }, { 1e6, "M" }, { 1e3, "K" },
-}
-
-local function formatIncomeShort(val)
-	val = tonumber(val) or 0
-	if val <= 0 then return "0" end
-	for _, u in ipairs(INCOME_UNITS) do
-		if val >= u[1] then
-			local q = val / u[1]
-			return (q % 1 == 0) and string.format("%d%s", q, u[2]) or string.format("%.2f%s", q, u[2]):gsub("%.?0+([A-Za-z]+)$", "%1")
-		end
-	end
-	return tostring(math.floor(val))
-end
-
-local function meetsMinIncome(incomeNum)
-	local minReq = tonumber(Cfg.MinIncome) or 0
-	if minReq <= 0 then return true end
-	return (tonumber(incomeNum) or 0) >= minReq
-end
-
-local function getInstanceIncome(inst)
-	if not inst or not inst.Parent then return 0, nil end
-	for _, attr in ipairs({ "MoneyPerSecond", "Income", "MPS", "CashPerSec", "CashPerSecond", "Rate", "Earnings", "CashRate" }) do
-		local av = inst:GetAttribute(attr)
-		if av ~= nil then
-			local n = parseIncomeValue(av)
-			if n > 0 then return n, "$" .. formatIncomeShort(n) .. "/s" end
-		end
-	end
-	local bestVal, bestStr = 0, nil
-	for _, sub in ipairs(inst:GetDescendants()) do
-		if sub:IsA("TextLabel") and sub.Text ~= "" and #sub.Text <= 60 then
-			local lt = lower(sub.Text)
-			if lt:find("/s", 1, true) or lt:find("/sec", 1, true) or lt:find("per sec", 1, true) or lt:find("/detik", 1, true) or sub.Text:find("%$") then
-				local n = parseIncomeValue(sub.Text)
-				if n > bestVal then
-					bestVal = n
-					bestStr = trim(sub.Text)
-				end
-			end
-		end
-	end
-	return bestVal, bestStr
-end
-
-local function extractMoneyPerSec(texts)
-	for _, tx in ipairs(texts) do
-		local lt = lower(tx)
-		if lt:find("/s", 1, true) or lt:find("/sec", 1, true) or lt:find("per sec", 1, true) or lt:find("/detik", 1, true) then
-			return trim(tx)
-		end
-	end
-	for _, tx in ipairs(texts) do
-		if tx:find("%$") and (lower(tx):find("s") or tx:find("/")) then
-			return trim(tx)
-		end
-	end
-	return nil
-end
-
-local EG = {
-	eggs = {}, uniqueEggNames = {}, tick = -100, scanning = false,
-	hatched = {},
-	stolenKeys = {},
-}
-
--- Cek apakah telur sudah pecah / menetas / siap dicuri ("Mencuri" / "Steal" / HP 0)
-local function checkEggBrokenOrHatched(d, txts, ln)
-	if not d or not d.Parent then return false end
-	if d:GetAttribute("Hatched") == true or d:GetAttribute("Broken") == true or d:GetAttribute("ReadyToSteal") == true or d:GetAttribute("CanSteal") == true then
-		return true
-	end
-	local hp = d:GetAttribute("HP") or d:GetAttribute("Health")
-	if type(hp) == "number" and hp <= 0 then return true end
-
-	local lName = lower(tostring(ln or d.Name or ""))
-	if lName:find("hatched", 1, true) or lName:find("netas", 1, true) or lName:find("broken", 1, true) or lName:find("pecah", 1, true) then
-		return true
-	end
-	for _, tx in ipairs(txts or {}) do
-		local ltx = lower(tx)
-		if ltx:find("hatched", 1, true) or ltx:find("netas", 1, true) or ltx:find("mencuri", 1, true)
-			or ltx:find("steal", 1, true) or ltx:find("curi", 1, true) or ltx:find("0/", 1, true)
-			or ltx:find("broken", 1, true) or ltx:find("pecah", 1, true) or ltx:find("ready", 1, true) then
-			return true
-		end
-	end
-	for _, sub in ipairs(d:GetDescendants()) do
-		if sub:IsA("ProximityPrompt") and sub.Enabled then
-			local pt = lower(sub.ActionText .. " " .. sub.ObjectText .. " " .. sub.Name)
-			if pt:find("mencuri", 1, true) or pt:find("steal", 1, true) or pt:find("curi", 1, true) or pt:find("claim", 1, true) or pt:find("ambil", 1, true) then
-				return true
-			end
-		end
-	end
-	return false
-end
-
-local function matchesEggFilter(eggName)
-	if Cfg.TargetEggName and Cfg.TargetEggName ~= "" then
-		if not lower(eggName):find(lower(Cfg.TargetEggName), 1, true) then
-			return false
-		end
-	end
-	if not Cfg.EggFilterEnabled then return true end
-	if next(Sel.EggFilter) == nil then return true end
-	return Sel.EggFilter[lower(trim(eggName))] == true
-end
-
-EG.scan = function(force)
-	if EG.scanning then return end
-	if not force and os.clock() - EG.tick < 1.2 then return end
-	EG.scanning = true
-	EG.tick = os.clock()
-
-	local found, nameSet = {}, {}
-	local n = 0
-	for _, d in ipairs(Workspace:GetDescendants()) do
-		n = n + 1
-		if n % 2500 == 0 then task.wait() end
-		if (d:IsA("Model") or d:IsA("BasePart")) and not Players:GetPlayerFromCharacter(d) then
-			local ln = lower(d.Name)
-			local isEgg = ln:find("egg", 1, true) or ln:find("telur", 1, true) or d:GetAttribute("Egg") ~= nil or d:GetAttribute("EggName") ~= nil
-			local isHatchedAnimal = (d:GetAttribute("Hatched") == true or d:GetAttribute("Broken") == true or d:GetAttribute("ReadyToSteal") == true or ln:find("hatched", 1, true) or ln:find("netas", 1, true) or ln:find("animal", 1, true))
-
-			if isEgg or isHatchedAnimal then
-				local p = bestPart(d)
-				local pos = p and p.Position or posOf(d)
-				local txts, img = {}, nil
-				local rar, rank = detectRarity(d.Name)
-				if rar == nil then
-					local aRar, aRank = detectRarity(d:GetAttribute("Rarity") or d:GetAttribute("Tier"))
-					if aRar then rar, rank = aRar, aRank end
-				end
-
-				for _, sub in ipairs(d:GetDescendants()) do
-					if sub:IsA("TextLabel") and sub.Text ~= "" and #sub.Text <= 60 then
-						txts[#txts + 1] = sub.Text
-						if not rar then
-							local sr, srk = detectRarity(sub.Text)
-							if sr then rar, rank = sr, srk end
-						end
-					elseif (sub:IsA("ImageLabel") or sub:IsA("Decal") or sub:IsA("Texture")) and not img then
-						local im = sub:IsA("ImageLabel") and sub.Image or sub.Texture
-						if im and im ~= "" then img = im end
-					end
-				end
-
-				local rawName = d:GetAttribute("EggName") or d:GetAttribute("DisplayName") or d.Name
-				for _, tx in ipairs(txts) do
-					local ltx = lower(tx)
-					if (ltx:find("egg", 1, true) or ltx:find("telur", 1, true)) and #tx <= 34 and not ltx:find("/s") and not ltx:find("hp") then
-						rawName = tx
-						break
-					end
-				end
-				local cleanName = trim(tostring(rawName):gsub("[_%-]+", " "))
-				if cleanName == "" then cleanName = "Telur" end
-				nameSet[lower(cleanName)] = cleanName
-
-				local ups = extractMoneyPerSec(txts)
-				if not ups then
-					local attrUps = d:GetAttribute("MoneyPerSecond") or d:GetAttribute("Income") or d:GetAttribute("MPS") or d:GetAttribute("CashPerSec")
-					if attrUps ~= nil then
-						ups = "$" .. formatIncomeShort(parseIncomeValue(attrUps)) .. "/s"
-					else
-						ups = "Menunggu info /s"
-					end
-				end
-
-				local prompt = d:FindFirstChildWhichIsA("ProximityPrompt", true) or d:FindFirstChildWhichIsA("ClickDetector", true)
-				local brokenOrHatched = checkEggBrokenOrHatched(d, txts, ln)
-				local incVal = parseIncomeValue(ups)
-
-				found[#found + 1] = {
-					inst = d,
-					part = p,
-					pos = pos,
-					name = cleanName,
-					rar = rar or "Common",
-					rank = rank > 0 and rank or 1,
-					ups = ups,
-					incomeNum = incVal,
-					img = img,
-					prompt = prompt,
-					readyToSteal = brokenOrHatched,
-				}
-
-				if brokenOrHatched and pos then
-					local hKey = tostring(d:GetDebugId())
-					if not EG.stolenKeys[hKey] then
-						EG.hatched[hKey] = {
-							key = hKey, inst = d, part = p, pos = pos,
-							name = cleanName, ups = ups, incomeNum = incVal, prompt = prompt, t = os.clock(),
-						}
-					end
-				end
-			end
-		end
-	end
-
-	table.sort(found, function(a, b)
-		if a.rank ~= b.rank then return a.rank > b.rank end
-		if (a.incomeNum or 0) ~= (b.incomeNum or 0) then return (a.incomeNum or 0) > (b.incomeNum or 0) end
-		return a.name < b.name
-	end)
-	local uniqueList = {}
-	for k, v in pairs(nameSet) do uniqueList[#uniqueList + 1] = { key = k, name = v } end
-	table.sort(uniqueList, function(a, b) return a.name < b.name end)
-
-	EG.eggs = found
-	EG.uniqueEggNames = uniqueList
-	EG.scanning = false
-end
-
----------------------------------------------------------------------
--- AUTO SLAY & EQUIP SWORD OTOMATIS (FAST BREAK)
----------------------------------------------------------------------
-local lastAutoSlayTick = 0
-local function ensureAutoSlayAndSword()
-	local char = LP.Character
-	if not char then return end
-
-	-- 1. Otomatis equip pedang / senjata pemecah telur (Pedang Batu / Pedang Emas / Sword) jika belum dipegang
-	local equipped = char:FindFirstChildOfClass("Tool")
-	local needEquip = true
-	if equipped then
-		local ln = lower(equipped.Name)
-		if hasAny(ln, { "pedang", "sword", "blade", "axe", "hammer", "slay", "weapon" }) then
-			needEquip = false
-		end
-	end
-	if needEquip then
-		local bp = LP:FindFirstChildOfClass("Backpack")
-		if bp then
-			local bestTool, bestScore = nil, -1
-			for _, tool in ipairs(bp:GetChildren()) do
-				if tool:IsA("Tool") then
-					local ln = lower(tool.Name)
-					local sc = 0
-					if hasAny(ln, { "pedang", "sword", "blade", "axe", "hammer", "slay" }) then sc = sc + 50 end
-					if hasAny(ln, { "emas", "gold", "diamond", "mythic", "legend", "besi", "iron", "batu", "stone" }) then sc = sc + 20 end
-					if sc > bestScore then bestScore, bestTool = sc, tool end
-				end
-			end
-			if bestTool and bestScore > 0 then
-				local hum = humanoid()
-				if hum then pcall(function() hum:EquipTool(bestTool) end) end
-			end
-		end
-	end
-
-	-- 2. Aktifkan tombol "Auto Slay" bawaan game jika terlihat mati/belum aktif
-	if os.clock() - lastAutoSlayTick > 1.2 then
-		lastAutoSlayTick = os.clock()
-		for _, b in ipairs(PG:GetDescendants()) do
-			if b:IsA("GuiButton") and not b:IsDescendantOf(gui) and b.AbsoluteSize.X > 0 and guiVisible(b) and not isRobux(b) then
-				local bt = btnText(b)
-				if bt:find("auto slay", 1, true) or bt:find("autoslay", 1, true) then
-					-- Cek indikator warna/status jika tombol dalam keadaan OFF (merah/abu)
-					local bg = b.BackgroundColor3
-					local isOffColor = (bg.R > 0.65 and bg.G < 0.35) or (math.abs(bg.R - bg.G) < 0.08 and bg.R < 0.5)
-					if isOffColor or b:GetAttribute("Active") == false or b:GetAttribute("Enabled") == false then
-						clickGui(b)
-					end
-				end
-			end
-		end
-		local rSlay = RM.pick("AutoSlay")
-		if rSlay then RM.fire(rSlay, true) end
-	end
-
-	-- 3. Fast attack: aktifkan tool & fire remote break/swing
-	local activeTool = char:FindFirstChildOfClass("Tool")
-	if activeTool then
-		pcall(function() activeTool:Activate() end)
-	end
-end
-
--- PECAHKAN TELUR (FAST BREAK + AUTO SLAY)
-local function breakSingleEgg(eg)
-	if not eg or not eg.pos then return false end
-	if isOnStealCooldown(eg.pos) then return false end
-	local rp = rootPart()
-	if not rp then return false end
-
-	markBreakActive(eg.pos, 1.4)
-	ensureAutoSlayAndSword()
-	teleportDirect(eg.pos, 2.8)
-
-	local r = RM.pick("AutoBreak")
-	if r then RM.fire(r, eg.inst, eg.pos) end
-
-	local pr = (eg.prompt and eg.prompt.Parent and eg.prompt)
-		or (eg.inst and eg.inst.Parent and (eg.inst:FindFirstChildWhichIsA("ProximityPrompt", true) or eg.inst:FindFirstChildWhichIsA("ClickDetector", true)))
-	if pr then
-		local ptxt = textOf(pr)
-		if not hasAny(ptxt, { "mencuri", "steal", "curi", "claim", "ambil" }) then
-			fireObj(pr)
-		end
-	end
-
-	local bp = eg.part or bestPart(eg.inst)
-	if bp and bp.Parent and firetouchinterest then
-		pcall(function()
-			firetouchinterest(rp, bp, 0)
-			task.wait(0.01)
-			firetouchinterest(rp, bp, 1)
-		end)
-	end
-
-	if eg.inst and eg.inst.Parent and checkEggBrokenOrHatched(eg.inst, nil, lower(eg.name)) then
-		eg.readyToSteal = true
-	end
-
-	hit("AutoBreak")
-	return true
-end
-
--- CURI HEWAN SETELAH PECAH -> LANGSUNG TELEPORT FAST KE SAFE ZONE
-local function stealBrokenTargets()
-	local rp = rootPart()
-	if not rp then return 0 end
-
-	local stealTargets = {}
-	local seen = {}
-
-	for k, h in pairs(EG.hatched) do
-		if os.clock() - h.t < 20 and h.pos and not EG.stolenKeys[k] and not isOnStealCooldown(h.pos) then
-			local hInc = h.incomeNum or (h.inst and getInstanceIncome(h.inst)) or 0
-			if meetsMinIncome(hInc) and matchesEggFilter(h.name) then
-				h.incomeNum = hInc
-				seen[k] = true
-				stealTargets[#stealTargets + 1] = h
-			end
-		elseif os.clock() - h.t >= 20 then
-			EG.hatched[k] = nil
-		end
-	end
-
-	for _, eg in ipairs(EG.eggs) do
-		if eg.pos and eg.readyToSteal and meetsMinIncome(eg.incomeNum) and matchesEggFilter(eg.name) and not isOnStealCooldown(eg.pos) then
-			local k = eg.inst and eg.inst.Parent and tostring(eg.inst:GetDebugId()) or (eg.name .. "_" .. tostring(math.floor(eg.pos.X)) .. "_" .. tostring(math.floor(eg.pos.Z)))
-			if not seen[k] and not EG.stolenKeys[k] then
-				seen[k] = true
-				stealTargets[#stealTargets + 1] = {
-					key = k, inst = eg.inst, part = eg.part, pos = eg.pos,
-					prompt = eg.prompt, name = eg.name, incomeNum = eg.incomeNum or 0,
-				}
-			end
-		end
-	end
-
-	for _, p in ipairs(prompts(false)) do
-		if p.Parent and p:IsDescendantOf(Workspace) and (not p:IsA("ProximityPrompt") or p.Enabled) then
-			local t = textOf(p)
-			if hasAny(t, { "mencuri", "steal", "curi", "claim", "ambil", "hatch", "netas" }) and not robuxText(t) then
-				local pInc = getInstanceIncome(p.Parent)
-				local pos = posOf(p)
-				if pos and meetsMinIncome(pInc) and not isOnStealCooldown(pos) then
-					local k = "pr_" .. tostring(math.floor(pos.X)) .. "_" .. tostring(math.floor(pos.Z))
-					if not seen[k] and not EG.stolenKeys[k] then
-						seen[k] = true
-						stealTargets[#stealTargets + 1] = { key = k, inst = p.Parent, pos = pos, prompt = p, name = p.Parent and p.Parent.Name or "Hewan Netas", incomeNum = pInc }
-					end
-				end
-			end
-		end
-	end
-
-	table.sort(stealTargets, function(a, b)
-		return (a.incomeNum or 0) > (b.incomeNum or 0)
-	end)
-
-	if #stealTargets == 0 then return 0 end
-
-	local r = RM.pick("AutoSteal")
-	local stolen = 0
-
-	for i = 1, math.min(3, #stealTargets) do
-		local st = stealTargets[i]
-		if st.pos and not isOnStealCooldown(st.pos) then
-			if State.AutoBreak and isPosBeingBroken(st.pos) and not (st.inst and st.inst.Parent and checkEggBrokenOrHatched(st.inst, nil, lower(st.name))) then
-				continue
-			end
-
-			teleportDirect(st.pos, 2.5)
-			if r then RM.fire(r, st.inst, st.pos) end
-
-			local pr = (st.prompt and st.prompt.Parent and st.prompt)
-				or (st.inst and st.inst.Parent and (st.inst:FindFirstChildWhichIsA("ProximityPrompt", true) or st.inst:FindFirstChildWhichIsA("ClickDetector", true)))
-			if pr and fireObj(pr) then
-				stolen = stolen + 1
-			end
-
-			local bp = st.part or bestPart(st.inst)
-			if bp and bp.Parent and firetouchinterest then
-				pcall(function()
-					firetouchinterest(rp, bp, 0)
-					task.wait(0.01)
-					firetouchinterest(rp, bp, 1)
-				end)
-				stolen = stolen + 1
-			end
-
-			if st.key then
-				EG.stolenKeys[st.key] = os.clock() + 8
-				EG.hatched[st.key] = nil
-			end
-			setStealCooldown(st.pos, 4.0)
-
-			-- Setelah pecah & dicuri -> langsung teleport fast ke Safe Zone
-			teleportToSafeZoneFast()
-			break
-		end
-	end
-
-	for k, expT in pairs(EG.stolenKeys) do
-		if os.clock() > expT then EG.stolenKeys[k] = nil end
-	end
-
-	if stolen > 0 then hit("AutoSteal") end
-	return stolen
-end
-
--- ALUR UTAMA: AUTO BREAK (FAST + AUTO SLAY) & AUTO STEAL (BREAK -> CURI -> SAFE ZONE)
-local function runBreakThenStealCycle(mode)
-	local gateTag = "MAIN_" .. tostring(mode or "cycle")
-	if not acquireGate(gateTag, 0.32) then return end
-
-	local okRun, errRun = pcall(function()
-		EG.scan(false)
-		local rp = rootPart()
-		if not rp then return end
-
-		local minReq = tonumber(Cfg.MinIncome) or 0
-		local candidateEgg = nil
-		local bestScore = nil
-
-		for _, eg in ipairs(EG.eggs) do
-			if matchesEggFilter(eg.name) and meetsMinIncome(eg.incomeNum) then
-				if eg.pos and not isOnStealCooldown(eg.pos) and BM.posMatchesBiome(eg.pos) then
-					local d = (eg.pos - rp.Position).Magnitude
-					local inc = eg.incomeNum or 0
-					local score = (minReq > 0) and (inc * 1e6 - d) or (-d)
-					if not bestScore or score > bestScore then
-						candidateEgg, bestScore = eg, score
-					end
-				end
-			end
-		end
-
-		if mode == "break" then
-			ensureAutoSlayAndSword()
-			if candidateEgg and not candidateEgg.readyToSteal then
-				breakSingleEgg(candidateEgg)
-				status(string.format("Auto Break: memecahkan %s (%s · %s)", candidateEgg.name, candidateEgg.rar, candidateEgg.ups))
-			else
-				status(minReq > 0
-					and string.format("Auto Break: mencari telur >= %s/s...", formatIncomeShort(minReq))
-					or "Auto Break (Fast + Auto Slay): mencari telur...")
-			end
-			return
-		end
-
-		if mode == "steal" then
-			if Cfg.BreakFirstBeforeSteal and candidateEgg and not candidateEgg.readyToSteal then
-				breakSingleEgg(candidateEgg)
-				status(string.format("Auto Steal: memecahkan %s dulu sebelum curi...", candidateEgg.name))
-				return
-			end
-
-			if not (State.AutoBreak and candidateEgg and not candidateEgg.readyToSteal and isPosBeingBroken(candidateEgg.pos)) then
-				local stolenCount = stealBrokenTargets()
-				if stolenCount > 0 then
-					status(string.format("Auto Steal: telur pecah -> dicuri & TP Safe Zone (%d)", stolenCount))
-					return
-				end
-			end
-
-			status(minReq > 0
-				and string.format("Auto Steal: menunggu hewan >= %s/s siap dicuri...", formatIncomeShort(minReq))
-				or "Auto Steal: menunggu telur pecah untuk dicuri...")
-		end
-	end)
-
-	releaseGate(gateTag)
-	if not okRun and Hub.Running then
-		status("Error siklus Break/Steal: " .. tostring(errRun))
-	end
-end
-
----------------------------------------------------------------------
--- AUTO UPGRADE & BOOTH DETECTOR (BIRU=TRAILS, KUNING=SELL, MERAH=SWORD)
----------------------------------------------------------------------
-local function tryGuiButtonByKeywords(keywords)
-	for _, b in ipairs(PG:GetDescendants()) do
-		if b:IsA("GuiButton") and not b:IsDescendantOf(gui) and b.AbsoluteSize.X > 0 and guiVisible(b) and not isRobux(b) then
-			if os.clock() - (lastHit[b] or 0) > 0.9 then
-				local bt = btnText(b)
-				if hasAny(bt, keywords) then
-					lastHit[b] = os.clock()
-					if clickGui(b) then return true end
-				end
-			end
-		end
-	end
-	return false
-end
-
-local function isColorMatch(col, targetColorName)
-	local h, s, v = col:ToHSV()
-	if s < 0.25 or v < 0.25 then return false end
-	local deg = h * 360
-	if targetColorName == "blue" then
-		return deg >= 185 and deg <= 255
-	elseif targetColorName == "yellow" then
-		return deg >= 38 and deg <= 72
-	elseif targetColorName == "red" then
-		return (deg >= 340 or deg <= 18)
-	end
-	return false
-end
-
-local function findColoredBoothPos(keywords, targetColorName)
-	local bestPos, bestScore = nil, -1
-	for _, d in ipairs(Workspace:GetDescendants()) do
-		if (d:IsA("Model") or d:IsA("BasePart")) and not Players:GetPlayerFromCharacter(d) then
-			local ln = lower(d.Name)
-			local sc = 0
-			if hasAny(ln, keywords) then sc = sc + 80 end
-
-			for _, sub in ipairs(d:GetDescendants()) do
-				if sub:IsA("TextLabel") and sub.Text ~= "" and #sub.Text <= 50 then
-					if hasAny(lower(sub.Text), keywords) then sc = sc + 95 end
-				elseif targetColorName and sub:IsA("BasePart") then
-					if isColorMatch(sub.Color, targetColorName) then sc = sc + 8 end
-				end
-			end
-
-			if sc >= 75 then
-				local p = posOf(d)
-				if p and sc > bestScore then
-					bestScore, bestPos = sc, p
-				end
-			end
-		end
-	end
-	return bestPos
-end
-
-local function runBoothOrUpgradeAction(featureKey, labelName, keywords, colorHint)
-	local r = RM.pick(featureKey)
-	if r then RM.fire(r) end
-
-	local matched = false
-	for _, p in ipairs(prompts(false)) do
-		if p.Parent and p:IsDescendantOf(Workspace) and (not p:IsA("ProximityPrompt") or p.Enabled) then
-			local t = textOf(p)
-			if hasAny(t, keywords) and not robuxText(t) and not isOwnedByOtherPlayer(p) then
-				local pos = posOf(p)
-				if pos then
-					if Cfg.AutoTP and tpAllowed("up_" .. featureKey, 1.8) then
-						teleportDirect(pos, 2.5)
-						task.wait(0.08)
-					end
-					if fireObj(p) then matched = true end
-					local bp = bestPart(p.Parent)
-					local rp = rootPart()
-					if bp and rp and firetouchinterest then
-						pcall(function()
-							firetouchinterest(rp, bp, 0)
-							task.wait(0.02)
-							firetouchinterest(rp, bp, 1)
-						end)
-						matched = true
-					end
-					if matched then break end
-				end
-			end
-		end
-	end
-
-	-- Cari kotak/booth berdasarkan warna (biru=Toko Jalur/Trails, kuning=Toko Shell/Sell, merah=Toko Pedang/Sword)
-	if not matched then
-		local boothPos = findColoredBoothPos(keywords, colorHint)
-		local rp = rootPart()
-		if boothPos and rp then
-			if Cfg.AutoTP and tpAllowed("booth_" .. featureKey, 1.8) then
-				teleportDirect(boothPos, 2.5)
-				task.wait(0.08)
-			end
-			matched = true
-		end
-	end
-
-	if tryGuiButtonByKeywords(keywords) then
-		matched = true
-	end
-
-	if matched or r then
-		hit(featureKey)
-		status(labelName .. ": dijalankan otomatis.")
-	else
-		status(labelName .. ": mencari kotak/toko...")
-	end
-end
-
----------------------------------------------------------------------
--- AUTO TRAINING TREADMILL (KHUSUS TREADMILL USER VERX HUB, BUKAN PLAYER LAIN)
----------------------------------------------------------------------
-local function findOwnTreadmill()
-	local rp = rootPart()
-	if not rp then return nil, nil, nil end
-
-	local bestPos, bestPartObj, bestPrompt, bestScore = nil, nil, nil, -1
-	for _, d in ipairs(Workspace:GetDescendants()) do
-		if (d:IsA("Model") or d:IsA("BasePart")) and not Players:GetPlayerFromCharacter(d) then
-			local ln = lower(d.Name)
-			local isTreadmill = hasAny(ln, { "treadmill", "lari", "run", "speed" })
-			if not isTreadmill then
-				for _, sub in ipairs(d:GetDescendants()) do
-					if sub:IsA("TextLabel") and sub.Text ~= "" and hasAny(lower(sub.Text), { "treadmill" }) then
-						isTreadmill = true
-						break
-					end
-				end
-			end
-
-			if isTreadmill and not isOwnedByOtherPlayer(d) then
-				local bp = bestPart(d)
-				local pos = bp and bp.Position or posOf(d)
-				if pos then
-					local sc = 0
-					if isOwnedByLocalPlayer(d) then sc = sc + 200 end
-					if SZ.mainPos and (pos - SZ.mainPos).Magnitude <= 95 then sc = sc + 90 end
-					-- Penalti jika ada karakter player lain tepat di atas treadmill ini
-					for _, pl in ipairs(Players:GetPlayers()) do
-						if pl ~= LP and pl.Character then
-							local hrp = pl.Character:FindFirstChild("HumanoidRootPart")
-							if hrp and (hrp.Position - pos).Magnitude <= 10 then
-								sc = sc - 250
-							end
-						end
-					end
-					sc = sc - ((pos - rp.Position).Magnitude * 0.1)
-					if sc > bestScore then
-						bestScore = sc
-						bestPos = pos
-						bestPartObj = bp
-						bestPrompt = d:FindFirstChildWhichIsA("ProximityPrompt", true) or d:FindFirstChildWhichIsA("ClickDetector", true)
-					end
-				end
-			end
-		end
-	end
-	return bestPos, bestPartObj, bestPrompt
-end
-
-local function runTrainOwnTreadmill()
-	local r = RM.pick("TrainTreadmill")
-	if r then RM.fire(r) end
-
-	local rp = rootPart()
-	if not rp then return end
-	local tPos, tPart, tPrompt = findOwnTreadmill()
-	if tPos then
-		if (tPos - rp.Position).Magnitude > 6 and Cfg.AutoTP and tpAllowed("tr_own_tm", 1.2) then
-			teleportDirect(tPos, 2.5)
-		end
-		if tPrompt and tPrompt.Parent then fireObj(tPrompt) end
-		if tPart and tPart.Parent and firetouchinterest then
-			pcall(function()
-				firetouchinterest(rp, tPart, 0)
-				task.wait(0.015)
-				firetouchinterest(rp, tPart, 1)
-			end)
-		end
-		-- Simulasi gerakan lari di atas treadmill user sendiri
-		local hum = humanoid()
-		if hum then pcall(function() hum:Move(Vector3.new(0, 0, -1), true) end) end
-		hit("TrainTreadmill")
-		status("Auto Training Treadmill: melatih di treadmill milik sendiri.")
-	else
-		tryGuiButtonByKeywords({ "treadmill", "train", "latih" })
-		status("Auto Training Treadmill: mencari treadmill milikmu...")
-	end
-end
-
----------------------------------------------------------------------
--- AUTO UPGRADE TREADMILL & AUTO UPGRADE BASE / PLOT
----------------------------------------------------------------------
-local function runUpgradeOwnBoard(featureKey, labelName, keywords)
-	local r = RM.pick(featureKey)
-	if r then RM.fire(r) end
-
-	local matched = false
-	for _, p in ipairs(prompts(false)) do
-		if p.Parent and p:IsDescendantOf(Workspace) and (not p:IsA("ProximityPrompt") or p.Enabled) then
-			local t = textOf(p)
-			if hasAny(t, keywords) and not robuxText(t) and not isOwnedByOtherPlayer(p) then
-				local pos = posOf(p)
-				if pos then
-					if Cfg.AutoTP and tpAllowed("up_" .. featureKey, 1.8) then
-						teleportDirect(pos, 2.5)
-						task.wait(0.08)
-					end
-					if fireObj(p) then matched = true end
-					if matched then break end
-				end
-			end
-		end
-	end
-
-	-- Cari papan/tombol dunia seperti "Tingkatkan Treadmill" atau "Tingkatkan Plot" milik sendiri
-	if not matched then
-		local bestPos, bestBtn, bestPartObj, bestScore = nil, nil, nil, -1
-		for _, d in ipairs(Workspace:GetDescendants()) do
-			if (d:IsA("Model") or d:IsA("BasePart")) and not Players:GetPlayerFromCharacter(d) and not isOwnedByOtherPlayer(d) then
-				local ln = lower(d.Name)
-				local sc = 0
-				if hasAny(ln, keywords) then sc = sc + 70 end
-				for _, sub in ipairs(d:GetDescendants()) do
-					if sub:IsA("TextLabel") and sub.Text ~= "" and hasAny(lower(sub.Text), keywords) then
-						sc = sc + 100
-					elseif sub:IsA("SurfaceGui") then
-						for _, gb in ipairs(sub:GetDescendants()) do
-							if gb:IsA("GuiButton") and hasAny(btnText(gb), keywords) and not isRobux(gb) then
-								bestBtn = gb
-								sc = sc + 120
-							end
-						end
-					end
-				end
-				if sc >= 90 then
-					if isOwnedByLocalPlayer(d) then sc = sc + 150 end
-					local p = posOf(d)
-					if p and sc > bestScore then
-						bestScore, bestPos, bestPartObj = sc, p, bestPart(d)
-					end
-				end
-			end
-		end
-
-		if bestBtn then
-			clickGui(bestBtn)
-			matched = true
-		end
-		local rp = rootPart()
-		if bestPos and rp then
-			if Cfg.AutoTP and tpAllowed("board_" .. featureKey, 1.8) then
-				teleportDirect(bestPos, 2.5)
-				task.wait(0.08)
-			end
-			if bestPartObj and firetouchinterest then
-				pcall(function()
-					firetouchinterest(rp, bestPartObj, 0)
-					task.wait(0.02)
-					firetouchinterest(rp, bestPartObj, 1)
-				end)
-			end
-			matched = true
-		end
-	end
-
-	if tryGuiButtonByKeywords(keywords) then matched = true end
-
-	if matched or r then
-		hit(featureKey)
-		status(labelName .. ": dijalankan otomatis.")
-	else
-		status(labelName .. ": mencari papan upgrade...")
-	end
-end
-
----------------------------------------------------------------------
--- AUTO PLACE ANIMALS (MENEMPATKAN HEWAN KE SLOT KOSONG DI BASE/PLOT)
----------------------------------------------------------------------
-local function runAutoPlaceAnimals()
-	local r = RM.pick("PlaceAnimals")
-	if r then RM.fire(r) end
-
-	local char = LP.Character
-	local bp = LP:FindFirstChildOfClass("Backpack")
-	local placed = false
-
-	-- 1. Equip hewan dari Backpack jika ada
-	if char and bp then
-		local held = char:FindFirstChildOfClass("Tool")
-		local heldIsAnimal = held and hasAny(lower(held.Name), { "animal", "pet", "hewan", "kg", "common", "rare", "epic", "legend", "mythic", "secret", "titanic" })
-			and not hasAny(lower(held.Name), { "pedang", "sword", "tongkat", "bat", "stick" })
-		if not heldIsAnimal then
-			for _, tool in ipairs(bp:GetChildren()) do
-				if tool:IsA("Tool") then
-					local ln = lower(tool.Name)
-					if hasAny(ln, { "animal", "pet", "hewan", "kg", "common", "rare", "epic", "legend", "mythic", "secret", "titanic" })
-						and not hasAny(ln, { "pedang", "sword", "tongkat", "bat", "stick" }) then
-						local hum = humanoid()
-						if hum then pcall(function() hum:EquipTool(tool) end) end
-						heldIsAnimal = true
-						break
-					end
-				end
-			end
-		end
-		if heldIsAnimal then
-			local curTool = char:FindFirstChildOfClass("Tool")
-			if curTool then pcall(function() curTool:Activate() end) end
-		end
-	end
-
-	-- 2. Cari prompt / slot kosong di plot sendiri untuk place animals
-	for _, p in ipairs(prompts(false)) do
-		if p.Parent and p:IsDescendantOf(Workspace) and (not p:IsA("ProximityPrompt") or p.Enabled) then
-			local t = textOf(p)
-			if hasAny(t, { "place", "taruh", "pasang", "slot", "stand", "pedestal", "deploy" }) and not robuxText(t) and not isOwnedByOtherPlayer(p) then
-				local pos = posOf(p)
-				if pos then
-					if Cfg.AutoTP and tpAllowed("place_an", 1.5) then
-						teleportDirect(pos, 2.5)
-						task.wait(0.06)
-					end
-					if fireObj(p) then placed = true break end
-				end
-			end
-		end
-	end
-
-	if tryGuiButtonByKeywords({ "place", "taruh", "pasang", "equip best" }) then
-		placed = true
-	end
-
-	if placed or r then
-		hit("PlaceAnimals")
-		status("Auto Place Animals: hewan ditempatkan ke slot plot.")
-	else
-		status("Auto Place Animals: menunggu hewan/slot kosong...")
-	end
-end
-
----------------------------------------------------------------------
--- AUTO REJOIN (DISCONNECT)
----------------------------------------------------------------------
-local function triggerRejoin()
-	if not Cfg.AutoRejoin then return end
-	installAutoExecuteQueue()
-	pcall(function() Persist.save(true) end)
-	task.spawn(function()
-		task.wait(1.5)
-		pcall(function()
-			if #Players:GetPlayers() <= 1 then
-				TeleportService:Teleport(game.PlaceId, LP)
-			else
-				TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LP)
-			end
-		end)
-		task.wait(3)
-		pcall(function() TeleportService:Teleport(game.PlaceId, LP) end)
-	end)
-end
-
-pcall(function()
-	local promptOverlay = PG:FindFirstChild("RobloxPromptGui")
-	if promptOverlay then
-		track(promptOverlay.DescendantAdded:Connect(function(d)
-			if Cfg.AutoRejoin and (d:IsA("TextLabel") or d:IsA("TextButton")) then
-				local lt = lower(d.Text)
-				if lt:find("disconnect", 1, true) or lt:find("connection", 1, true) or lt:find("kicked", 1, true) or lt:find("error", 1, true) or lt:find("reconnect", 1, true) then
-					triggerRejoin()
-				end
-			end
-		end))
-	end
+addToggle("Auto Hide", "Sembunyi di tempat yang sulit dijangkau seeker", "AutoHide", 1, function(on)
+	if on then Hub.RequestHide(true) end
 end)
-track(GuiService.ErrorMessageChanged:Connect(function(msg)
-	if Cfg.AutoRejoin and tostring(msg or "") ~= "" then triggerRejoin() end
+addToggle("Auto Detect Hiding", "ESP & radar player yang sedang sembunyi", "AutoDetect", 2)
+addToggle("Auto Kill", "Otomatis serang player yang bersembunyi", "AutoKill", 3)
+
+roleBtn = N("TextButton", {
+	Size = UDim2.new(1, 0, 0, 30), BackgroundColor3 = T.Card, LayoutOrder = 4, Text = "",
+	Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = T.Text,
+}, body)
+corner(roleBtn, 8)
+renderRoleBtn()
+track(roleBtn.MouseButton1Click:Connect(function()
+	State.RoleMode = (State.RoleMode == "Auto" and "Hider") or (State.RoleMode == "Hider" and "Seeker") or "Auto"
+	renderRoleBtn(); save()
+end))
+
+statusLbl = N("TextLabel", {
+	Size = UDim2.new(1, 0, 0, 30), BackgroundTransparency = 1, LayoutOrder = 5, Text = "Siap.",
+	Font = Enum.Font.Gotham, TextSize = 11, TextWrapped = true, TextColor3 = T.Muted,
+	TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
+}, body)
+
+local collapsed = false
+track(minBtn.MouseButton1Click:Connect(function()
+	collapsed = not collapsed
+	body.Visible = not collapsed
+	win.Size = collapsed and UDim2.fromOffset(250, 34) or UDim2.fromOffset(250, 262)
+	minBtn.Text = collapsed and "+" or "–"
+end))
+track(UIS.InputBegan:Connect(function(i, gp)
+	if not gp and i.KeyCode == Enum.KeyCode.RightShift then win.Visible = not win.Visible end
 end))
 
 ---------------------------------------------------------------------
--- PEMBUATAN TAB
+-- PANEL KANAN (gaya ESP Preview)
 ---------------------------------------------------------------------
-local pInfo = makeTab("INFO", "Info", "Ringkasan status, Safe Zone, Rejoin, & deteksi map", "info")
-local pMain = makeTab("MAIN_FARM", "Break & Steal", "Auto Break (Fast+Slay), Auto Steal -> Safe Zone, & Filter", "sword")
-local pUpMain = makeTab("UP_MAIN", "Upgrades & Base", "Trails (Biru), Sell (Kuning), Sword (Merah), Treadmill, Base, Place", "upgrade")
-local pEggMain = makeTab("EGG_MAIN", "Egg Finder", "Foto, nama telur, kelangkaan, uang/s, & Auto Break/Steal", "paw")
-local pCfg = makeTab("CONFIG", "Config & AutoSave", "Config tersimpan, Auto Save, Auto Execute, & Auto Rejoin", "folder")
-local pUtil = makeTab("UTIL", "Utility", "Boost FPS, Safe Zone, Anti-AFK, Robux Guard, & Unload", "cog")
-
-local function addRemoteBox(panel, feature)
-	addSection(panel, "Kalibrasi remote (" .. feature .. ")")
-	local lbl = addLabel(panel, "Deteksi otomatis aktif. Tekan Rekam lalu lakukan aksinya SEKALI secara manual.", 28)
-	addInput(panel, "Remote (opsional)", "", function(t) RemoteOverride[feature] = t end, "nama remote")
-	addButton(panel, "Rekam aksi manual (12 detik)", function()
-		if not ensureHook() then
-			lbl.Text = "Executor tidak mendukung hookmetamethod."
-			return
-		end
-		Learn.feature, Learn.untilT, Learn.label = feature, os.clock() + 12, lbl
-		lbl.Text = "Merekam... lakukan aksinya SEKARANG."
-		task.delay(12.3, function()
-			if Learn.feature == feature and os.clock() > Learn.untilT then
-				Learn.feature = nil
-				if lbl and lbl.Parent then lbl.Text = "Tidak ada aksi tertangkap." end
-			end
+local thumbCache = {}
+local function getThumb(userId, cb)
+	if thumbCache[userId] then cb(thumbCache[userId]) return end
+	task.spawn(function()
+		local ok, img = pcall(function()
+			return (Players:GetUserThumbnailAsync(userId, Enum.ThumbnailType.AvatarBust, Enum.ThumbnailSize.Size420x420))
 		end)
+		if ok and img then thumbCache[userId] = img cb(img) end
 	end)
 end
 
--- HELPER UI BIOME FILTER
-local function buildBiomeFilterUI(panel)
-	addSection(panel, "Biome Filter (Scan Otomatis Map)")
-	addToggle(panel, "Aktifkan Biome Filter", "Hanya memproses telur pada biome yang dipilih", false, function(v)
-		Cfg.BiomeFilterMain = v
-	end)
+local RED = T.Danger
+local panel = N("Frame", {
+	Name = "RightPanel", AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -8, 0.5, 0),
+	Size = UDim2.fromOffset(176, 330), BackgroundColor3 = Color3.fromRGB(219, 232, 245), BorderSizePixel = 0,
+}, gui)
+corner(panel, 14)
+N("UIStroke", { Thickness = 3, Color = Color3.fromRGB(56, 72, 96) }, panel)
+local panelTitle = N("TextLabel", {
+	Size = UDim2.new(1, -16, 0, 26), Position = UDim2.fromOffset(10, 4), BackgroundTransparency = 1,
+	Text = "RADAR", Font = Enum.Font.FredokaOne, TextSize = 18, TextColor3 = Color3.fromRGB(44, 56, 80),
+	TextXAlignment = Enum.TextXAlignment.Left,
+}, panel)
+local inner = N("Frame", {
+	Size = UDim2.new(1, -16, 1, -40), Position = UDim2.fromOffset(8, 32), BackgroundColor3 = Color3.fromRGB(43, 46, 54), BorderSizePixel = 0,
+}, panel)
+corner(inner, 10)
 
-	local infoLbl = addLabel(panel, "Memindai biome otomatis...", 18)
-	local holder = N("Frame", {
-		Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
-		BackgroundTransparency = 1, ZIndex = 17,
-	}, panel)
-	N("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Wraps = true, Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, holder)
+-- entri utama
+local main = N("Frame", { Size = UDim2.new(1, 0, 0, 200), BackgroundTransparency = 1 }, inner)
+local function bracket(parent, ax, ay)
+	local x = ax == 0 and 0 or 1
+	local y = ay == 0 and 0 or 1
+	N("Frame", { Size = UDim2.fromOffset(14, 2), AnchorPoint = Vector2.new(x, y), Position = UDim2.new(x, 0, y, 0), BackgroundColor3 = RED, BorderSizePixel = 0 }, parent)
+	N("Frame", { Size = UDim2.fromOffset(2, 14), AnchorPoint = Vector2.new(x, y), Position = UDim2.new(x, 0, y, 0), BackgroundColor3 = RED, BorderSizePixel = 0 }, parent)
+end
+local box = N("Frame", { Size = UDim2.fromOffset(112, 128), Position = UDim2.new(0.5, -50, 0, 30), BackgroundTransparency = 1 }, main)
+bracket(box, 0, 0) bracket(box, 1, 0) bracket(box, 0, 1) bracket(box, 1, 1)
+local avatar = N("ImageLabel", { Size = UDim2.new(1, -8, 1, -8), Position = UDim2.fromOffset(4, 4), BackgroundTransparency = 1, ScaleType = Enum.ScaleType.Fit }, box)
+local nameLbl = N("TextLabel", {
+	Size = UDim2.new(1, 0, 0, 18), Position = UDim2.fromOffset(0, 8), BackgroundTransparency = 1, Text = "-",
+	Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = RED, TextTruncate = Enum.TextTruncate.AtEnd,
+}, main)
+local distLbl = N("TextLabel", {
+	Size = UDim2.new(1, 0, 0, 18), Position = UDim2.fromOffset(0, 164), BackgroundTransparency = 1, Text = "",
+	Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = Color3.new(1, 1, 1),
+}, main)
+local tagLbl = N("TextLabel", {
+	Size = UDim2.new(1, 0, 0, 14), Position = UDim2.fromOffset(0, 182), BackgroundTransparency = 1, Text = "",
+	Font = Enum.Font.Gotham, TextSize = 10, TextColor3 = T.Muted,
+}, main)
+-- health bar kiri
+local hpBg = N("Frame", { Size = UDim2.fromOffset(5, 128), Position = UDim2.fromOffset(6, 30), BackgroundColor3 = Color3.fromRGB(24, 26, 32), BorderSizePixel = 0 }, main)
+local hpFill = N("Frame", { AnchorPoint = Vector2.new(0, 1), Size = UDim2.new(1, 0, 1, 0), Position = UDim2.new(0, 0, 1, 0), BackgroundColor3 = RED, BorderSizePixel = 0 }, hpBg)
+local hpNum = N("TextLabel", {
+	Size = UDim2.fromOffset(24, 14), Position = UDim2.fromOffset(2, 160), BackgroundTransparency = 1, Text = "",
+	Font = Enum.Font.GothamBold, TextSize = 10, TextColor3 = Color3.new(1, 1, 1),
+}, main)
 
-	local function renderBiomes()
-		if not Hub.Running or not holder or not holder.Parent then return end
-		for _, ch in ipairs(holder:GetChildren()) do
-			if ch:IsA("GuiButton") then pcall(function() ch:Destroy() end) end
-		end
-		local list = BM.main
-		if infoLbl and infoLbl.Parent then
-			infoLbl.Text = string.format("Biome terdeteksi (%d): klik untuk pilih/lepas", #list)
-		end
-		for i, b in ipairs(list) do
-			local active = Sel.BiomeMain[b.key] and true or false
-			local btn = N("TextButton", {
-				Size = UDim2.fromOffset(0, 28), AutomaticSize = Enum.AutomaticSize.X,
-				Text = "  " .. b.name .. "  ", Font = Enum.Font.GothamBold, TextSize = 11,
-				AutoButtonColor = false, BorderSizePixel = 0, ZIndex = 18, LayoutOrder = i,
-				BackgroundColor3 = active and T.Accent or T.Card,
-				TextColor3 = active and T.OnAccent or T.Text,
-			}, holder)
-			corner(btn, 8)
-			hair(btn, active and 1 or 0.85, active and T.Accent or T.Line)
-			btn.MouseButton1Click:Connect(function()
-				Sel.BiomeMain[b.key] = (not Sel.BiomeMain[b.key]) or nil
-				pcall(function() Persist.save(true) end)
-				renderBiomes()
-			end)
+-- daftar target lain
+local rows = {}
+local listFrame = N("Frame", { Size = UDim2.new(1, -12, 0, 84), Position = UDim2.fromOffset(6, 204), BackgroundTransparency = 1 }, inner)
+N("UIListLayout", { Padding = UDim.new(0, 3) }, listFrame)
+for i = 1, 3 do
+	local r = N("Frame", { Size = UDim2.new(1, 0, 0, 26), BackgroundColor3 = Color3.fromRGB(32, 35, 44), Visible = false }, listFrame)
+	corner(r, 6)
+	local img = N("ImageLabel", { Size = UDim2.fromOffset(22, 22), Position = UDim2.fromOffset(3, 2), BackgroundTransparency = 1 }, r)
+	local nm = N("TextLabel", {
+		Size = UDim2.new(1, -66, 1, 0), Position = UDim2.fromOffset(28, 0), BackgroundTransparency = 1, Text = "",
+		Font = Enum.Font.GothamMedium, TextSize = 11, TextColor3 = RED, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+	}, r)
+	local ds = N("TextLabel", {
+		Size = UDim2.fromOffset(34, 26), Position = UDim2.new(1, -36, 0, 0), BackgroundTransparency = 1, Text = "",
+		Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = Color3.new(1, 1, 1),
+	}, r)
+	rows[i] = { f = r, img = img, nm = nm, ds = ds }
+end
+
+-- highlight ESP (tembus tembok)
+local highlights = {}
+local function setHighlights(set)
+	for p, h in pairs(highlights) do
+		if not set[p] or not p.Character then h:Destroy() highlights[p] = nil end
+	end
+	for p in pairs(set) do
+		if p.Character and (not highlights[p] or highlights[p].Parent == nil) then
+			local h = N("Highlight", {
+				FillColor = RED, OutlineColor = Color3.new(1, 1, 1), FillTransparency = 0.6,
+				DepthMode = Enum.HighlightDepthMode.AlwaysOnTop,
+			})
+			h.Adornee = p.Character
+			h.Parent = gui
+			highlights[p] = h
 		end
 	end
-
-	addButton(panel, "Scan ulang biome di map", function()
-		task.spawn(function()
-			BM.scan(true)
-			renderBiomes()
-			status("Biome diperbarui.")
-		end)
-	end)
-
-	task.spawn(function()
-		local was = false
-		while Hub.Running do
-			local vis = panel.Visible and win.Visible
-			if vis and not was then
-				pcall(function() BM.scan(false) renderBiomes() end)
-			end
-			was = vis
-			task.wait(0.6)
-		end
-	end)
 end
 
--- HELPER UI EGG FILTER
-local function buildEggFilterUI(panel)
-	addSection(panel, "Egg Filter (Pilih Jenis Telur)")
-	addToggle(panel, "Aktifkan Egg Filter", "Hanya memecahkan & mencuri jenis telur yang dipilih", false, function(v)
-		Cfg.EggFilterEnabled = v
-	end)
-
-	local infoLbl = addLabel(panel, "Memindai jenis telur di map...", 18)
-	local holder = N("Frame", {
-		Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
-		BackgroundTransparency = 1, ZIndex = 17,
-	}, panel)
-	N("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Wraps = true, Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, holder)
-
-	local function renderEggFilter()
-		if not Hub.Running or not holder or not holder.Parent then return end
-		for _, ch in ipairs(holder:GetChildren()) do
-			if ch:IsA("GuiButton") then pcall(function() ch:Destroy() end) end
-		end
-		local list = EG.uniqueEggNames
-		if infoLbl and infoLbl.Parent then
-			infoLbl.Text = string.format("Jenis telur terdeteksi (%d): klik untuk pilih/lepas", #list)
-		end
-		for i, item in ipairs(list) do
-			local active = Sel.EggFilter[item.key] and true or false
-			local btn = N("TextButton", {
-				Size = UDim2.fromOffset(0, 28), AutomaticSize = Enum.AutomaticSize.X,
-				Text = "  " .. item.name .. "  ", Font = Enum.Font.GothamBold, TextSize = 11,
-				AutoButtonColor = false, BorderSizePixel = 0, ZIndex = 18, LayoutOrder = i,
-				BackgroundColor3 = active and T.Accent or T.Card,
-				TextColor3 = active and T.OnAccent or T.Text,
-			}, holder)
-			corner(btn, 8)
-			hair(btn, active and 1 or 0.85, active and T.Accent or T.Line)
-			btn.MouseButton1Click:Connect(function()
-				Sel.EggFilter[item.key] = (not Sel.EggFilter[item.key]) or nil
-				pcall(function() Persist.save(true) end)
-				renderEggFilter()
-			end)
-		end
+local stillSince = {}
+local function lastPos(p, now)
+	local r = rootOf(p)
+	if not r then return end
+	local s = stillSince[p]
+	if not s or (s.pos - r.Position).Magnitude > 1.5 then
+		stillSince[p] = { pos = r.Position, t = now }
 	end
-
-	addButton(panel, "Scan ulang daftar jenis telur", function()
-		task.spawn(function()
-			EG.scan(true)
-			renderEggFilter()
-			status("Daftar Egg Filter diperbarui.")
-		end)
-	end)
-
-	task.spawn(function()
-		local was = false
-		while Hub.Running do
-			local vis = panel.Visible and win.Visible
-			if vis and not was then
-				pcall(function() EG.scan(false) renderEggFilter() end)
-			end
-			was = vis
-			task.wait(0.6)
-		end
-	end)
 end
 
--- HELPER UI EGG FINDER
-local function buildEggFinderUI(panel)
-	addSection(panel, "Egg Finder (Foto, Nama, Kelangkaan, Uang/s)")
-	local summaryLbl = addLabel(panel, "Memindai telur di sekitar...", 18)
-
-	local listFrame = N("ScrollingFrame", {
-		Size = UDim2.new(1, 0, 0, 280), BackgroundColor3 = T.Bg, BackgroundTransparency = 0.35,
-		BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = T.Accent,
-		AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new(), ZIndex = 17, Active = true,
-	}, panel)
-	corner(listFrame, 12); hair(listFrame, 0.9)
-	N("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, listFrame)
-	N("UIPadding", { PaddingTop = UDim.new(0, 6), PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 8), PaddingBottom = UDim.new(0, 6) }, listFrame)
-
-	local function renderEggs()
-		if not Hub.Running or not listFrame or not listFrame.Parent then return end
-		for _, ch in ipairs(listFrame:GetChildren()) do
-			if ch:IsA("GuiObject") then pcall(function() ch:Destroy() end) end
-		end
-		local filtered = EG.eggs
-		if summaryLbl and summaryLbl.Parent then
-			summaryLbl.Text = string.format("Egg Finder: %d telur terdeteksi", #filtered)
-		end
-		for idx, eg in ipairs(filtered) do
-			local card = N("Frame", {
-				Size = UDim2.new(1, 0, 0, 74), BackgroundColor3 = T.Card, BackgroundTransparency = 0.22,
-				BorderSizePixel = 0, ZIndex = 18, LayoutOrder = idx,
-			}, listFrame)
-			corner(card, 10); hair(card, 0.88, RAR_COL[math.clamp(eg.rank, 1, 10)] or T.Line)
-
-			local thumb = N("Frame", {
-				Size = UDim2.fromOffset(54, 54), Position = UDim2.fromOffset(10, 10),
-				BackgroundColor3 = T.Bg, BackgroundTransparency = 0.2, BorderSizePixel = 0, ZIndex = 19,
-			}, card)
-			corner(thumb, 8); hair(thumb, 0.85, RAR_COL[math.clamp(eg.rank, 1, 10)] or T.Accent)
-			if eg.img and eg.img ~= "" then
-				N("ImageLabel", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Image = eg.img, ScaleType = Enum.ScaleType.Fit, ZIndex = 20 }, thumb)
-			elseif eg.inst and eg.inst.Parent then
-				pcall(function()
-					local vp = N("ViewportFrame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 20 }, thumb)
-					local cl = eg.inst:Clone()
-					for _, d in ipairs(cl:GetDescendants()) do if d:IsA("BaseScript") or d:IsA("BillboardGui") or d:IsA("SurfaceGui") then pcall(function() d:Destroy() end) end end
-					cl.Parent = vp
-					local cf, sz = cl:GetBoundingBox()
-					local cam = Instance.new("Camera")
-					cam.CFrame = CFrame.lookAt(cf.Position + Vector3.new(1, 0.6, 1).Unit * (math.max(sz.X, sz.Y, sz.Z) * 1.8 + 1.5), cf.Position)
-					cam.Parent = vp
-					vp.CurrentCamera = cam
-				end)
-			else
-				Icon.new(thumb, "sword", 26, T.Warn, 20, UDim2.fromOffset(14, 14))
-			end
-
-			N("TextLabel", {
-				Position = UDim2.fromOffset(72, 6), Size = UDim2.new(1, -210, 0, 18), BackgroundTransparency = 1,
-				Text = eg.name, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
-				Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = T.Text, ZIndex = 19,
-			}, card)
-			N("TextLabel", {
-				Position = UDim2.fromOffset(72, 26), Size = UDim2.new(1, -210, 0, 16), BackgroundTransparency = 1,
-				Text = "Kelangkaan: " .. tostring(eg.rar), TextXAlignment = Enum.TextXAlignment.Left,
-				TextTruncate = Enum.TextTruncate.AtEnd, Font = Enum.Font.GothamMedium, TextSize = 11,
-				TextColor3 = RAR_COL[math.clamp(eg.rank, 1, 10)] or T.AccentHi, ZIndex = 19,
-			}, card)
-			N("TextLabel", {
-				Position = UDim2.fromOffset(72, 45), Size = UDim2.new(1, -210, 0, 16), BackgroundTransparency = 1,
-				Text = "Uang/s: " .. tostring(eg.ups), TextXAlignment = Enum.TextXAlignment.Left,
-				TextTruncate = Enum.TextTruncate.AtEnd, Font = Enum.Font.GothamBold, TextSize = 11,
-				TextColor3 = T.Ok, ZIndex = 19,
-			}, card)
-
-			local actionBtn = N("TextButton", {
-				Size = UDim2.fromOffset(124, 34), Position = UDim2.new(1, -134, 0.5, -17),
-				Text = "Break & Steal", AutoButtonColor = false, Font = Enum.Font.GothamBold, TextSize = 11,
-				BackgroundColor3 = T.Accent, TextColor3 = T.OnAccent, BorderSizePixel = 0, ZIndex = 20,
-			}, card)
-			corner(actionBtn, 8)
-			actionBtn.MouseButton1Click:Connect(function()
-				if eg.pos then teleportDirect(eg.pos, 3) end
-				Cfg.TargetEggName = eg.name
-				if TG.AutoBreak and not TG.AutoBreak.Get() then TG.AutoBreak.Set(true) end
-				if TG.AutoSteal and not TG.AutoSteal.Get() then TG.AutoSteal.Set(true) end
-				status("TP & Auto Break -> Steal aktif: " .. eg.name)
-			end)
-		end
+local function fillMain(p, tagText)
+	if not p then
+		nameLbl.Text = "-"; distLbl.Text = ""; tagLbl.Text = tagText or ""
+		avatar.Image = ""; hpFill.Size = UDim2.new(1, 0, 0, 0); hpNum.Text = ""
+		return
 	end
+	nameLbl.Text = p.Name
+	local r = rootOf(p)
+	distLbl.Text = r and (metersTo(r.Position) .. "m") or ""
+	tagLbl.Text = tagText or ""
+	local h = humOf(p)
+	if h then
+		local f = math.clamp(h.Health / math.max(h.MaxHealth, 1), 0, 1)
+		hpFill.Size = UDim2.new(1, 0, f, 0)
+		hpNum.Text = tostring(math.floor(h.Health))
+	end
+	if avatar:GetAttribute("uid") ~= p.UserId then
+		avatar:SetAttribute("uid", p.UserId)
+		avatar.Image = ""
+		local uid = p.UserId
+		getThumb(uid, function(img) if avatar:GetAttribute("uid") == uid then avatar.Image = img end end)
+	end
+end
 
-	addButton(panel, "Scan ulang Egg Finder sekarang", function()
-		task.spawn(function()
-			EG.scan(true)
-			renderEggs()
-			status("Egg Finder diperbarui.")
-		end)
-	end, true)
-
-	task.spawn(function()
-		local was = false
-		while Hub.Running do
-			local vis = panel.Visible and win.Visible
-			if vis and not was then
-				pcall(function() EG.scan(false) renderEggs() end)
+local function fillRows(list, startIdx)
+	for i = 1, 3 do
+		local p = list[startIdx + i - 1]
+		local row = rows[i]
+		if p and rootOf(p) then
+			row.f.Visible = true
+			row.nm.Text = p.Name
+			row.ds.Text = metersTo(rootOf(p).Position) .. "m"
+			if row.img:GetAttribute("uid") ~= p.UserId then
+				row.img:SetAttribute("uid", p.UserId)
+				row.img.Image = ""
+				local uid = p.UserId
+				getThumb(uid, function(img) if row.img:GetAttribute("uid") == uid then row.img.Image = img end end)
 			end
-			was = vis
-			task.wait(0.7)
-		end
-	end)
-end
-
--- TAB 1: INFO
-local dateLbl, statLbl
-do
-	addSection(pInfo, "Status VERX HUB")
-	dateLbl = addLabel(pInfo, "", 16)
-	dateLbl.TextColor3 = T.Text
-	statLbl = addLabel(pInfo, "", 118)
-	addButton(pInfo, "Scan Safe Zone, Biome, & Telur Sekarang", function()
-		task.spawn(function()
-			SZ.scan(true)
-			BM.scan(true)
-			EG.scan(true)
-			status(string.format("Scan selesai: Safe Zone (%s), %d biome, %d telur.", tostring(SZ.mainSource), #BM.main, #EG.eggs))
-		end)
-	end, true)
-end
-
--- TAB 2: BREAK & STEAL + EGG FILTER + BIOME FILTER + INCOME FILTER
-do
-	addSection(pMain, "Auto Break (Fast + Auto Slay) & Auto Steal")
-	TG.AutoBreak = addToggle(pMain, "Auto Break (Fast + Auto Slay)", "Otomatis menyalakan Auto Slay, equip pedang, & memecahkan telur dengan cepat", false, function(v)
-		setLoop("AutoBreak", v, function() runBreakThenStealCycle("break") end)
-	end)
-	TG.AutoSteal = addToggle(pMain, "Auto Steal (Break -> Curi -> Safe Zone)", "Break dulu sampai pecah, lalu langsung curi & teleport fast ke Safe Zone", false, function(v)
-		setLoop("AutoSteal", v, function() runBreakThenStealCycle("steal") end)
-	end)
-	addToggle(pMain, "Break Dulu Sebelum Curi", "Memastikan telur dipecahkan dulu sebelum menjalankan Auto Steal", true, function(v)
-		Cfg.BreakFirstBeforeSteal = v
-	end)
-	addToggle(pMain, "Otomatis Teleport (Fast) ke Safe Zone", "Langsung teleport cepat ke Safe Zone setelah mencuri hewan", true, function(v)
-		Cfg.AutoSafeZone = v
-	end)
-	addButton(pMain, "Teleport ke Safe Zone Sekarang (Fast)", function()
-		SZ.scan(false)
-		if teleportToSafeZoneFast() then
-			status("Berhasil TP (fast) ke Safe Zone: " .. tostring(SZ.mainSource))
 		else
-			status("Safe Zone belum ditemukan, gunakan posisi saat ini.")
-		end
-	end)
-
-	addSection(pMain, "Filter Income (/s) & Delay")
-	addInput(pMain, "Minim Income (/s)", "0", function(t)
-		Cfg.MinIncome = parseIncomeValue(t)
-		status("Minim Income diatur ke: " .. formatIncomeShort(Cfg.MinIncome) .. "/s")
-	end, "mis: 10, 500K, 10M, 1B")
-	addInput(pMain, "Delay Auto Break (detik)", Delays.AutoBreak, function(t)
-		Delays.AutoBreak = math.max(0.05, tonumber(t) or Delays.AutoBreak)
-	end)
-	addInput(pMain, "Delay Auto Steal (detik)", Delays.AutoSteal, function(t)
-		Delays.AutoSteal = math.max(0.05, tonumber(t) or Delays.AutoSteal)
-	end)
-
-	buildEggFilterUI(pMain)
-	buildBiomeFilterUI(pMain)
-	addRemoteBox(pMain, "AutoBreak")
-	addRemoteBox(pMain, "AutoSteal")
-end
-
--- TAB 3: UPGRADES, TREADMILL, BASE, & PLACE ANIMALS
-do
-	addSection(pUpMain, "Auto Booth / Kotak Warna & Upgrades")
-	TG.UpTrails = addToggle(pUpMain, "Auto Upgrade Trails (Kotak Biru)", "Otomatis menuju kotak warna biru (Toko Jalur) & upgrade Trails", false, function(v)
-		setLoop("UpTrails", v, function()
-			runBoothOrUpgradeAction("UpTrails", "Auto Upgrade Trails", { "trail", "trails", "jalur", "upgrade" }, "blue")
-		end)
-	end)
-	TG.AutoSell = addToggle(pUpMain, "Auto Sell (Kotak Kuning)", "Otomatis menuju kotak warna kuning (Toko Shell / Jual) & menjual", false, function(v)
-		setLoop("AutoSell", v, function()
-			runBoothOrUpgradeAction("AutoSell", "Auto Sell", { "sell", "jual", "shell" }, "yellow")
-		end)
-	end)
-	TG.UpSword = addToggle(pUpMain, "Auto Upgrade Sword (Kotak Merah)", "Otomatis menuju kotak warna merah (Toko Pedang) & upgrade Sword", false, function(v)
-		setLoop("UpSword", v, function()
-			runBoothOrUpgradeAction("UpSword", "Auto Upgrade Sword", { "sword", "pedang", "weapon", "upgrade" }, "red")
-		end)
-	end)
-
-	addSection(pUpMain, "Treadmill, Base & Animals")
-	TG.TrainTreadmill = addToggle(pUpMain, "Auto Training Treadmill", "Otomatis training di treadmill milik user VERX HUB sendiri (bukan player lain)", false, function(v)
-		setLoop("TrainTreadmill", v, runTrainOwnTreadmill)
-	end)
-	TG.UpTreadmill = addToggle(pUpMain, "Auto Upgrade Treadmill", "Otomatis meningkatkan level Treadmill (Tingkatkan Treadmill)", false, function(v)
-		setLoop("UpTreadmill", v, function()
-			runUpgradeOwnBoard("UpTreadmill", "Auto Upgrade Treadmill", { "treadmill", "tingkatkan treadmill", "upgrade" })
-		end)
-	end)
-	TG.UpBase = addToggle(pUpMain, "Auto Upgrade Base", "Otomatis meningkatkan Base / Plot (Tingkatkan Plot)", false, function(v)
-		setLoop("UpBase", v, function()
-			runUpgradeOwnBoard("UpBase", "Auto Upgrade Base", { "base", "plot", "tingkatkan plot", "slot", "expand", "upgrade" })
-		end)
-	end)
-	TG.PlaceAnimals = addToggle(pUpMain, "Auto Place Animals", "Otomatis menempatkan hewan dari tas ke slot plot/base", false, function(v)
-		setLoop("PlaceAnimals", v, runAutoPlaceAnimals)
-	end)
-end
-
--- TAB 4: EGG FINDER
-do
-	buildEggFinderUI(pEggMain)
-end
-
--- TAB 5: CONFIG + AUTO SAVE + AUTO EXECUTE + AUTO REJOIN
-do
-	local cfgName = ""
-	local libList, libInfo, render
-
-	addSection(pCfg, "Auto Execute & Auto Rejoin")
-	addToggle(pCfg, "Auto Execute (Saat Rejoin / Teleport)", "Otomatis menjalankan ulang VERX HUB setelah rejoin / pindah server", true, function(v)
-		Cfg.AutoExecuteRejoin = v
-		installAutoExecuteQueue()
-		pcall(function() Persist.save(true) end)
-	end)
-	addToggle(pCfg, "Auto Rejoin (Saat Disconnect)", "Otomatis rejoin kembali ke game saat terputus / disconnect", true, function(v)
-		Cfg.AutoRejoin = v
-		pcall(function() Persist.save(true) end)
-	end)
-	addButton(pCfg, "Simpan Semua Settingan Sekarang", function()
-		if Persist.save(true) then
-			status("Semua settingan user tersimpan otomatis.")
-		else
-			status("Settingan aktif di memori (executor tidak mendukung file write).")
-		end
-	end)
-
-	addSection(pCfg, "Simpan & Kelola Config")
-	addInput(pCfg, "Nama config", "", function(t) cfgName = t end, "mis: Auto Break & Steal")
-	addButton(pCfg, "Simpan config saat ini", function()
-		local nm = trim(cfgName)
-		if nm == "" then nm = "Config " .. (#Persist.data.lib + 1) end
-		Persist.snapshot()
-		local togglesCopy = {}
-		for k, v in pairs(Persist.data.t) do togglesCopy[k] = v end
-		local inputsCopy = {}
-		for k, v in pairs(Persist.data.i) do inputsCopy[k] = v end
-		table.insert(Persist.data.lib, {
-			id = tostring(os.time()) .. tostring(math.random(1000, 9999)),
-			name = nm:sub(1, 40),
-			author = LP.Name,
-			userId = LP.UserId,
-			t = togglesCopy,
-			i = inputsCopy,
-			biomeMain = Persist.data.biomeMain,
-			eggFilter = Persist.data.eggFilter,
-			customSafeMain = Persist.data.customSafeMain,
-			boostFps = Persist.data.boostFps,
-		})
-		Persist.save(true)
-		render()
-		status("Config tersimpan: " .. nm)
-	end, true)
-
-	libInfo = addLabel(pCfg, "", 16)
-	libList = N("ScrollingFrame", {
-		Size = UDim2.new(1, 0, 0, 190), BackgroundColor3 = T.Bg, BackgroundTransparency = 0.35,
-		BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = T.Accent,
-		AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new(), ZIndex = 17, Active = true,
-	}, pCfg)
-	corner(libList, 12); hair(libList, 0.9)
-	N("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, libList)
-	N("UIPadding", { PaddingTop = UDim.new(0, 6), PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 8), PaddingBottom = UDim.new(0, 6) }, libList)
-
-	render = function()
-		if not Hub.Running or not libList or not libList.Parent then return end
-		for _, c in ipairs(libList:GetChildren()) do
-			if c:IsA("GuiObject") then pcall(function() c:Destroy() end) end
-		end
-		local list = Persist.data.lib
-		if libInfo and libInfo.Parent then
-			libInfo.Text = #list == 0 and "Belum ada config tersimpan." or (#list .. " config tersimpan")
-		end
-		for i, e in ipairs(list) do
-			local card = N("Frame", { Size = UDim2.new(1, 0, 0, 64), BackgroundColor3 = T.Card, BackgroundTransparency = 0.25, BorderSizePixel = 0, ZIndex = 18, LayoutOrder = i }, libList)
-			corner(card, 10); hair(card, 0.9)
-			N("TextLabel", {
-				Position = UDim2.fromOffset(12, 8), Size = UDim2.new(1, -150, 0, 18), BackgroundTransparency = 1, Text = e.name,
-				TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = T.Text, ZIndex = 19,
-			}, card)
-			N("TextLabel", {
-				Position = UDim2.fromOffset(12, 30), Size = UDim2.new(1, -150, 0, 16), BackgroundTransparency = 1, Text = "@" .. tostring(e.author),
-				TextXAlignment = Enum.TextXAlignment.Left, Font = Enum.Font.GothamMedium, TextSize = 11, TextColor3 = T.AccentHi, ZIndex = 19,
-			}, card)
-			local useBtn = N("TextButton", {
-				Size = UDim2.fromOffset(62, 26), Position = UDim2.new(1, -134, 0.5, -13), Text = "Pakai", AutoButtonColor = false,
-				BackgroundColor3 = T.Accent, TextColor3 = T.OnAccent, Font = Enum.Font.GothamBold, TextSize = 11, BorderSizePixel = 0, ZIndex = 20,
-			}, card)
-			corner(useBtn, 7)
-			useBtn.MouseButton1Click:Connect(function()
-				if type(e.t) == "table" then
-					for k, v in pairs(e.t) do
-						Persist.data.t[k] = v
-						local regItem = Persist.reg[k]
-						if regItem and regItem.kind == "t" and regItem.obj then
-							regItem.obj.Set(v and true or false)
-						end
-					end
-				end
-				if type(e.i) == "table" then
-					for k, v in pairs(e.i) do
-						Persist.data.i[k] = v
-						local regItem = Persist.reg[k]
-						if regItem and regItem.kind == "i" and regItem.tb then
-							regItem.tb.Text = tostring(v)
-							if regItem.cb then safeCb(regItem.cb, tostring(v)) end
-						end
-					end
-				end
-				Sel.BiomeMain = e.biomeMain or {}
-				Sel.EggFilter = e.eggFilter or {}
-				if e.customSafeMain then Cfg.CustomSafeMain = deserializePos(e.customSafeMain) end
-				if type(e.boostFps) == "boolean" then applyBoostFPS(e.boostFps) end
-				Persist.save(true)
-				status("Config dipakai: " .. e.name)
-			end)
-			local delBtn = N("TextButton", {
-				Size = UDim2.fromOffset(56, 26), Position = UDim2.new(1, -66, 0.5, -13), Text = "Hapus", AutoButtonColor = false,
-				BackgroundColor3 = T.Danger, BackgroundTransparency = 0.35, TextColor3 = T.Text, Font = Enum.Font.GothamBold, TextSize = 11, BorderSizePixel = 0, ZIndex = 20,
-			}, card)
-			corner(delBtn, 7)
-			delBtn.MouseButton1Click:Connect(function()
-				table.remove(Persist.data.lib, i)
-				Persist.save(true)
-				render()
-			end)
+			row.f.Visible = false
 		end
 	end
-	render()
 end
 
--- TAB 6: UTILITY, BOOST FPS, & SAFE ZONE CUSTOMIZER
-do
-	addSection(pUtil, "Boost FPS & Fix Bug / Anti-Stuck")
-	addToggle(pUtil, "Boost FPS Ultra", "Nonaktifkan tekstur berat, cahaya, efek, air terrain, & mode kualitas rendah", false, function(v)
-		applyBoostFPS(v)
-	end, false)
-	addButton(pUtil, "Unstuck Karakter Sekarang", function()
-		unstuckCharacter()
-		status("Karakter di-unstuck.")
-	end)
-
-	addSection(pUtil, "Pengaturan Safe Zone")
-	addButton(pUtil, "Set Posisi Saat Ini Sebagai Safe Zone", function()
-		local rp = rootPart()
-		if rp then
-			Cfg.CustomSafeMain = rp.Position
-			SZ.mainPos = rp.Position
-			SZ.mainSource = "Safe Zone Kustom (Manual)"
-			Persist.save(true)
-			status("Safe Zone tersimpan di posisi saat ini.")
-		end
-	end)
-	addButton(pUtil, "Reset Safe Zone Kustom (Auto Detect)", function()
-		Cfg.CustomSafeMain = nil
-		SZ.scan(true)
-		Persist.save(true)
-		status("Safe Zone direset ke deteksi otomatis.")
-	end)
-
-	addSection(pUtil, "Keamanan & Anti-AFK")
-	TG.AntiAFK = addToggle(pUtil, "Anti AFK", "Cegah terputus karena idle 20 menit", true, function(v) State.AntiAFK = v end)
-	local function antiAfk() pcall(function() VU:CaptureController() VU:ClickButton2(Vector2.new()) end) end
-	track(LP.Idled:Connect(function() if State.AntiAFK then antiAfk() end end))
-	task.spawn(function()
-		while Hub.Running do
-			task.wait(55)
-			if State.AntiAFK then antiAfk() end
-		end
-	end)
-	addToggle(pUtil, "Auto Block Robux", "Blokir prompt pembelian Robux otomatis", true, function(v) Cfg.NoRobux = v end)
-	addButton(pUtil, "Unload VERX HUB", function() Hub.Unload() end)
-end
-
-function Hub.Unload()
-	if not Hub.Running then return end
-	pcall(Persist.save, true)
-	Hub.Running = false
-	Learn.feature = nil
-	for k in pairs(Loops) do Loops[k] = (Loops[k] or 0) + 1 end
-	for _, c in ipairs(Hub.Conns) do pcall(function() c:Disconnect() end) end
-	pcall(function() gui:Destroy() end)
-	ENV.__VERX_HUB = nil
-end
-
----------------------------------------------------------------------
--- LIVE STATS & CLOCK
----------------------------------------------------------------------
-local startT = os.clock()
-local frames, lastFpsT = 0, os.clock()
-track(RunService.RenderStepped:Connect(function()
-	if not Hub.Running then return end
-	frames = frames + 1
-	local now = os.clock()
-	if now - lastFpsT >= 1 then
-		local fps = math.floor(frames / (now - lastFpsT))
-		frames, lastFpsT = 0, now
-		local ping = "--"
-		pcall(function() ping = math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue()) end)
-		local txt = fps .. " fps · " .. ping .. " ms"
-		if perfLbl and perfLbl.Parent then perfLbl.Text = txt end
-		if pillPerf and pillPerf.Parent then pillPerf.Text = txt end
-	end
-end))
-local dayNames = { "Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab" }
+-- loop update panel
 task.spawn(function()
 	while Hub.Running do
-		local dt = os.date("!*t", os.time() + 25200)
-		if dateLbl and dateLbl.Parent then
-			dateLbl.Text = string.format("%s, %02d-%02d-%04d  ·  %02d:%02d:%02d WIB", dayNames[dt.wday], dt.day, dt.month, dt.year, dt.hour, dt.min, dt.sec)
+		local role = myRole()
+		local now = os.clock()
+		local showPanel, hl = false, {}
+		if role == "hider" and State.AutoHide then
+			-- kamu bersembunyi -> tampilkan PENCARI + jarak
+			showPanel = true
+			panelTitle.Text = "PENCARI"
+			local list = sortByDistance(seekerList())
+			fillMain(list[1], "pencari terdekat")
+			fillRows(list, 2)
+			for _, p in ipairs(list) do hl[p] = true end
+		elseif role == "seeker" and State.AutoDetect then
+			-- kamu pencari -> tampilkan player yang SEDANG SEMBUNYI + jarak
+			showPanel = true
+			panelTitle.Text = "PERSEMBUNYI"
+			local list = sortByDistance(hiderList())
+			for _, p in ipairs(list) do lastPos(p, now) hl[p] = true end
+			local s = list[1] and stillSince[list[1]]
+			fillMain(list[1], (s and now - s.t > 2) and "sedang bersembunyi" or "bergerak")
+			fillRows(list, 2)
 		end
-		local active = {}
-		for k, v in pairs(State) do if v then active[#active + 1] = FNAME[k] or k end end
-		table.sort(active)
-		local up = math.floor(os.clock() - startT)
-		if statLbl and statLbl.Parent then
-			statLbl.Text = string.format(
-				"Player: %s (@%s)\nUptime: %02d:%02d:%02d\nSafe Zone: %s | Minim Income: %s/s\nBoost FPS: %s | Rejoin/AutoExec: %s/%s\nFitur aktif: %s",
-				LP.DisplayName, LP.Name, up // 3600, (up % 3600) // 60, up % 60,
-				tostring(SZ.mainSource),
-				formatIncomeShort(Cfg.MinIncome),
-				Cfg.BoostFPS and "ON" or "OFF",
-				Cfg.AutoRejoin and "ON" or "OFF",
-				Cfg.AutoExecuteRejoin and "ON" or "OFF",
-				#active > 0 and table.concat(active, ", ") or "-"
-			)
-		end
-		task.wait(1)
+		panel.Visible = showPanel
+		setHighlights(hl)
+		task.wait(0.2)
 	end
 end)
 
 ---------------------------------------------------------------------
--- BUKA / TUTUP + SPLASH SCREEN
+-- AUTO HIDE
 ---------------------------------------------------------------------
-local openToken = 0
-local function setOpen(v)
-	if not Hub.Running or not win or not win.Parent then return end
-	openToken = openToken + 1
-	local tk = openToken
-	if v then
-		pill.Visible = false
-		win.Visible = true
-		applyScale()
-		local s = winScale.Scale
-		winScale.Scale = s * 0.94
-		win.GroupTransparency = 1
-		tw(win, 0.2, { GroupTransparency = 0 })
-		tw(winScale, 0.2, { Scale = s })
-	else
-		tw(win, 0.15, { GroupTransparency = 1 })
-		task.delay(0.16, function()
-			if tk == openToken and Hub.Running and win and win.Parent then
-				win.Visible = false
-				pill.Visible = true
+local Hide = { parts = {}, bounds = nil, lastScan = 0, spot = nil, busy = false, lastCalc = 0 }
+
+local function rayParams()
+	local rp = RaycastParams.new()
+	rp.FilterType = Enum.RaycastFilterType.Exclude
+	local ex = {}
+	for _, p in ipairs(Players:GetPlayers()) do if p.Character then ex[#ex + 1] = p.Character end end
+	rp.FilterDescendantsInstances = ex
+	rp.IgnoreWater = true
+	return rp
+end
+
+local function inCharacter(d)
+	local m = d:FindFirstAncestorOfClass("Model")
+	while m do
+		if m:FindFirstChildOfClass("Humanoid") then return true end
+		m = m:FindFirstAncestorOfClass("Model")
+	end
+	return false
+end
+
+-- scan SEMUA jenis part (Part, MeshPart, Union, Wedge, dll), anchored / tidak, collide / tidak
+local function scanMap()
+	local parts, n = {}, 0
+	for _, d in ipairs(Workspace:GetDescendants()) do
+		n += 1
+		if n % 1500 == 0 then task.wait() end
+		if d:IsA("BasePart") and not d:IsA("Terrain") and d.Transparency < 0.95 then
+			local s = d.Size
+			local m = math.max(s.X, s.Y, s.Z)
+			if m >= 1.5 and m <= 150 and not inCharacter(d) then
+				parts[#parts + 1] = d
 			end
+		end
+	end
+	Hide.parts = parts
+	Hide.lastScan = os.clock()
+end
+
+local DIRS = {}
+for i = 0, 7 do
+	local a = math.rad(i * 45)
+	DIRS[#DIRS + 1] = Vector3.new(math.cos(a), 0, math.sin(a))
+end
+
+local function enclosure(pos, rp)
+	local score = 0
+	for _, d in ipairs(DIRS) do
+		if Workspace:Raycast(pos, d * 7, rp) then score += 1 end
+	end
+	if Workspace:Raycast(pos, Vector3.new(0, 12, 0), rp) then score += 2 end
+	return score
+end
+
+local function sampleSpots(rp)
+	local out = {}
+	local parts = Hide.parts
+	local myRoot = rootOf(LP)
+	if #parts == 0 then
+		-- tidak ada part terdeteksi: sampel acak di sekitar posisi kita
+		if not myRoot then return out end
+		for _ = 1, CFG.HideSamples do
+			local off = Vector3.new(math.random(-150, 150), 20, math.random(-150, 150))
+			local hit = Workspace:Raycast(myRoot.Position + off, Vector3.new(0, -80, 0), rp)
+			if hit then
+				local pos = hit.Position + Vector3.new(0, 3, 0)
+				out[#out + 1] = { pos = pos, enc = enclosure(pos, rp) }
+			end
+		end
+		table.sort(out, function(a, b) return a.enc > b.enc end)
+		return out
+	end
+	for _ = 1, CFG.HideSamples do
+		local part = parts[math.random(1, #parts)]
+		if part and part.Parent then
+			local pos
+			if math.random() < 0.4 and part.Size.X >= 2.5 and part.Size.Z >= 2.5 then
+				pos = part.Position + Vector3.new(0, part.Size.Y / 2 + 3, 0)         -- di atas objek
+			else
+				local ang = math.random() * math.pi * 2
+				local off = Vector3.new(math.cos(ang), 0, math.sin(ang)) * (math.max(part.Size.X, part.Size.Z) / 2 + 2.5)
+				local hit = Workspace:Raycast(part.Position + off + Vector3.new(0, 6, 0), Vector3.new(0, -60, 0), rp)
+				if hit then pos = hit.Position + Vector3.new(0, 3, 0) end           -- di samping/bawah objek
+			end
+			if pos then
+				-- pastikan ada ruang berdiri
+				local clear = not Workspace:Raycast(pos, Vector3.new(0, 4, 0), rp)
+				if clear or math.random() < 0.3 then
+					out[#out + 1] = { pos = pos, enc = enclosure(pos, rp) }
+				end
+			end
+		end
+	end
+	table.sort(out, function(a, b) return a.enc > b.enc end)
+	return out
+end
+
+local function evalSpot(spot, seekerPos, rp)
+	local score = spot.enc * 3
+	if seekerPos then
+		local dist = (spot.pos - seekerPos).Magnitude
+		score += math.min(dist / 6, 14)
+		if dist < 25 then score -= 25 end
+		-- garis pandang seeker terhalang?
+		local from = seekerPos + Vector3.new(0, 1.5, 0)
+		local to = spot.pos + Vector3.new(0, 1.5, 0)
+		if Workspace:Raycast(from, to - from, rp) then score += 10 end
+		-- sulit dijangkau (pathfinding)
+		local ok = pcall(function()
+			local path = PathfindingService:CreatePath({ AgentRadius = 2, AgentHeight = 5, AgentCanJump = true })
+			path:ComputeAsync(seekerPos, spot.pos)
+			if path.Status ~= Enum.PathStatus.Success then
+				score += 35                                   -- tidak ada jalur = sangat sulit
+			else
+				local wps = path:GetWaypoints()
+				local len, jumps = 0, 0
+				for i = 2, #wps do
+					len += (wps[i].Position - wps[i - 1].Position).Magnitude
+					if wps[i].Action == Enum.PathWaypointAction.Jump then jumps += 1 end
+				end
+				score += math.min(len / 8, 15) + math.min(jumps * 3, 12)
+			end
+		end)
+		if not ok then score += 0 end
+	end
+	return score
+end
+
+local function computeBestSpot()
+	if Hide.busy then return end
+	Hide.busy = true
+	Hide.lastCalc = os.clock()
+	pcall(function()
+		if #Hide.parts == 0 or os.clock() - Hide.lastScan > 60 then
+			setStatus("Scan map...")
+			scanMap()
+		end
+		local rp = rayParams()
+		local cands = sampleSpots(rp)
+		local seekerPos = nearestSeekerPos()
+		local best, bestScore
+		for i = 1, math.min(#cands, CFG.HidePathChecks) do
+			if not (State.AutoHide and Hub.Running) then break end
+			local sc = evalSpot(cands[i], seekerPos, rp)
+			if not bestScore or sc > bestScore then best, bestScore = cands[i], sc end
+			task.wait()
+		end
+		if best then
+			Hide.spot = { pos = best.pos, score = bestScore }
+		end
+	end)
+	Hide.busy = false
+end
+
+local function goToSpot(spot)
+	local r = rootOf(LP)
+	if not r or not spot then return end
+	r.AssemblyLinearVelocity = Vector3.zero
+	r.CFrame = CFrame.new(spot.pos)
+end
+
+function Hub.RequestHide(force)
+	if force then Hide.lastCalc = 0 Hide.spot = nil end
+end
+
+task.spawn(function()
+	while Hub.Running do
+		task.wait(0.5)
+		if State.AutoHide and myRole() ~= "seeker" and alive(LP) then
+			local now = os.clock()
+			local sPos = nearestSeekerPos()
+			local r = rootOf(LP)
+			local exposed = false
+			if sPos and r then
+				local from = sPos + Vector3.new(0, 1.5, 0)
+				local to = r.Position + Vector3.new(0, 1.5, 0)
+				exposed = (sPos - r.Position).Magnitude < 35 and not Workspace:Raycast(from, to - from, rayParams())
+			end
+			if (not Hide.spot) or (exposed and now - Hide.lastCalc > CFG.HideRecheck) then
+				computeBestSpot()
+				if Hide.spot then
+					goToSpot(Hide.spot)
+					setStatus(("Bersembunyi (skor %d)"):format(math.floor(Hide.spot.score)))
+				else
+					setStatus("Tidak menemukan spot, coba lagi...")
+				end
+			end
+		elseif not State.AutoHide then
+			Hide.spot = nil
+		end
+	end
+end)
+-- respawn -> hitung ulang
+track(LP.CharacterAdded:Connect(function() Hide.spot = nil end))
+
+---------------------------------------------------------------------
+-- AUTO KILL
+---------------------------------------------------------------------
+local function getTool()
+	local ch = LP.Character
+	if not ch then return nil end
+	local t = ch:FindFirstChildOfClass("Tool")
+	if t then return t end
+	local bp = LP:FindFirstChildOfClass("Backpack")
+	t = bp and bp:FindFirstChildOfClass("Tool")
+	if t then
+		local h = humOf(LP)
+		if h then pcall(function() h:EquipTool(t) end) end
+	end
+	return t
+end
+
+local ACTION_WORDS = { "tag", "catch", "kill", "eliminate", "tangkap", "bunuh", "hit", "grab", "find", "found" }
+local function attack(target)
+	local tr = rootOf(target)
+	if not tr then return end
+	local tchar = target.Character
+	-- semua part target (apa pun namanya)
+	local tparts = { tr }
+	if tchar then
+		local c = 0
+		for _, d in ipairs(tchar:GetChildren()) do
+			if d:IsA("BasePart") and d ~= tr then tparts[#tparts + 1] = d c += 1 if c >= 5 then break end end
+		end
+	end
+	local tool = getTool()
+	if tool then
+		pcall(function() tool:Activate() end)
+		if firetouchinterest then
+			-- semua part milik tool (Handle atau nama lain)
+			for _, tp in ipairs(tool:GetDescendants()) do
+				if tp:IsA("BasePart") then
+					for _, part in ipairs(tparts) do
+						pcall(firetouchinterest, tp, part, 0)
+						pcall(firetouchinterest, tp, part, 1)
+					end
+				end
+			end
+		end
+	end
+	-- semua ProximityPrompt / ClickDetector di sekitar target (part apa pun)
+	local params = OverlapParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { LP.Character or gui }
+	local seen = {}
+	for _, bp in ipairs(Workspace:GetPartBoundsInRadius(tr.Position, 12, params)) do
+		for _, ch in ipairs(bp:GetChildren()) do
+			if not seen[ch] then
+				seen[ch] = true
+				local inTarget = tchar and ch:IsDescendantOf(tchar)
+				local near = (bp.Position - tr.Position).Magnitude < 5
+				if ch:IsA("ProximityPrompt") and ch.Enabled and fireproximityprompt
+					and (inTarget or near or matchAny(ch.ActionText, ACTION_WORDS) or matchAny(ch.Name, ACTION_WORDS)) then
+					pcall(fireproximityprompt, ch)
+				elseif ch:IsA("ClickDetector") and fireclickdetector and (inTarget or near) then
+					pcall(fireclickdetector, ch)
+				end
+			end
+		end
+	end
+	-- klik layar sebagai cadangan
+	if tool and VIM then
+		local vp = Workspace.CurrentCamera.ViewportSize
+		pcall(function()
+			VIM:SendMouseButtonEvent(vp.X / 2, vp.Y / 2, 0, true, game, 0)
+			VIM:SendMouseButtonEvent(vp.X / 2, vp.Y / 2, 0, false, game, 0)
 		end)
 	end
 end
-Hub.SetOpen = setOpen
-pillBtn.MouseButton1Click:Connect(function() setOpen(true) end)
-closeBtn.MouseButton1Click:Connect(function() setOpen(false) end)
-track(UIS.InputBegan:Connect(function(i, gp)
-	if not gp and i.KeyCode == Enum.KeyCode.RightShift then
-		setOpen(not win.Visible or win.GroupTransparency > 0.5)
-	end
-end))
 
-Hub.SwitchTab("MAIN_FARM")
+local blacklist = {}
+local curTarget, curSince = nil, 0
 task.spawn(function()
-	local ov = N("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = T.Bg, BackgroundTransparency = 0.25, BorderSizePixel = 0, ZIndex = 90 }, gui)
-	local card = N("Frame", {
-		AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(280, 146), Position = UDim2.fromScale(0.5, 0.5),
-		BackgroundColor3 = T.Panel, BorderSizePixel = 0, ZIndex = 92,
-	}, ov)
-	corner(card, 16); hair(card, 0.85)
-	makeLogo(card, 50, UDim2.new(0.5, -25, 0, 18), 93)
-	N("TextLabel", {
-		Size = UDim2.new(1, 0, 0, 22), Position = UDim2.fromOffset(0, 76), BackgroundTransparency = 1, Text = "VERX HUB",
-		TextColor3 = T.Text, Font = Enum.Font.GothamBold, TextSize = 17, ZIndex = 93,
-	}, card)
-	N("TextLabel", {
-		Size = UDim2.new(1, 0, 0, 14), Position = UDim2.fromOffset(0, 98), BackgroundTransparency = 1, Text = "menyesuaikan fitur Break & Steal...",
-		TextColor3 = T.Muted, Font = Enum.Font.Gotham, TextSize = 11, ZIndex = 93,
-	}, card)
-	local barBg = N("Frame", { Size = UDim2.new(1, -56, 0, 3), Position = UDim2.fromOffset(28, 124), BackgroundColor3 = T.Off, BorderSizePixel = 0, ZIndex = 93 }, card)
-	corner(barBg, 999)
-	local fill = N("Frame", { Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = T.Accent, BorderSizePixel = 0, ZIndex = 94 }, barBg)
-	corner(fill, 999)
-	tw(fill, 1.4, { Size = UDim2.fromScale(1, 1) })
-	task.wait(1.55)
-	tw(ov, 0.22, { BackgroundTransparency = 1 })
-	tw(card, 0.22, { BackgroundTransparency = 1 })
-	task.wait(0.24)
-	pcall(function() ov:Destroy() end)
-	if Hub.Running then
-		setOpen(true)
-		notify("VERX HUB | v5.0", "Auto Break, Auto Steal, Booth Warna, & Income Filter siap.", "ok", "boot", 0)
-		Persist.start({ Sel = Sel, Cfg = Cfg })
-		task.spawn(function()
-			pcall(function()
-				RM.all(true)
-				SZ.scan(true)
-				BM.scan(true)
-				EG.scan(true)
-			end)
-		end)
-		status("VERX HUB siap. RightShift = buka / tutup.")
+	while Hub.Running do
+		task.wait(0.12)
+		if State.AutoKill and State.AutoDetect and myRole() == "seeker" and alive(LP) then
+			local now = os.clock()
+			if curTarget and (not alive(curTarget) or not curTarget.Parent) then
+				curTarget = nil
+			end
+			if curTarget and now - curSince > CFG.KillTargetTimeout then
+				blacklist[curTarget] = now + 5
+				curTarget = nil
+			end
+			if not curTarget then
+				for _, p in ipairs(sortByDistance(hiderList())) do
+					if not blacklist[p] or blacklist[p] < now then
+						curTarget, curSince = p, now
+						break
+					end
+				end
+			end
+			local myRoot = rootOf(LP)
+			if curTarget and myRoot then
+				local tr = rootOf(curTarget)
+				if tr then
+					if (tr.Position - myRoot.Position).Magnitude > CFG.KillRange then
+						myRoot.AssemblyLinearVelocity = Vector3.zero
+						myRoot.CFrame = CFrame.lookAt(tr.Position - tr.CFrame.LookVector * 2.5, tr.Position)
+					end
+					attack(curTarget)
+					setStatus("Kill: " .. curTarget.Name)
+				end
+			else
+				setStatus("Tidak ada target.")
+			end
+		else
+			curTarget = nil
+		end
 	end
 end)
+
+---------------------------------------------------------------------
+-- STATUS ROLE & UNLOAD
+---------------------------------------------------------------------
+task.spawn(function()
+	while Hub.Running do
+		task.wait(1.5)
+		local r = myRole()
+		if r == nil and not (State.AutoHide and Hide.spot) then
+			setStatus("Role belum terdeteksi — tap tombol Role untuk set manual.")
+		elseif not State.AutoHide and not State.AutoKill then
+			setStatus("Role: " .. (r or "?"))
+		end
+	end
+end)
+
+function Hub.Unload()
+	Hub.Running = false
+	for _, c in ipairs(Hub.Conns) do pcall(function() c:Disconnect() end) end
+	for _, h in pairs(highlights) do pcall(function() h:Destroy() end) end
+	pcall(function() gui:Destroy() end)
+end
