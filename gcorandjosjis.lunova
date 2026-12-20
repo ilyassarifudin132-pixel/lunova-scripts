@@ -216,32 +216,55 @@ end
 -- role kita dari teks UI game ("Kamu adalah Penyembunyi", "You are the Seeker", dst.)
 local HIDER_PHRASES = { "kamu penyembunyi", "kamu adalah penyembunyi", "anda penyembunyi", "kamu seorang penyembunyi", "you are a hider", "you are hider", "you are hiding", "kamu bersembunyi" }
 local SEEKER_PHRASES = { "kamu pencari", "kamu adalah pencari", "anda pencari", "kamu seorang pencari", "you are the seeker", "you are a seeker", "you are seeker" }
-local guiCache = { t = -10, r = nil, s = nil }
-local function guiRole()
+local ROUND_PHRASES = { "masih hidup", "still alive", "berlangsung", "round in progress", "hiders left", "penyembunyi tersisa" }
+local guiCache = { t = -10, r = nil, s = nil, round = false }
+local function shownGui(d)
+	local cur = d
+	while cur and cur ~= PG do
+		if cur:IsA("GuiObject") and not cur.Visible then return false end
+		if cur:IsA("ScreenGui") and not cur.Enabled then return false end
+		cur = cur.Parent
+	end
+	return true
+end
+local function guiScan()
 	local now = os.clock()
-	if now - guiCache.t < 1.5 then return guiCache.r, guiCache.s end
-	guiCache.t, guiCache.r, guiCache.s = now, nil, nil
-	local ok = pcall(function()
+	if now - guiCache.t < 1.5 then return guiCache.r, guiCache.s, guiCache.round end
+	guiCache.t, guiCache.r, guiCache.s, guiCache.round = now, nil, nil, false
+	pcall(function()
 		local n = 0
 		for _, d in ipairs(PG:GetDescendants()) do
 			n += 1
-			if n > 2500 then break end
-			if (d:IsA("TextLabel") or d:IsA("TextButton")) and d.Visible and d.Text ~= "" and d.Text:len() < 80 then
+			if n > 3000 then break end
+			if (d:IsA("TextLabel") or d:IsA("TextButton")) and d.Text ~= "" and d.Text:len() < 80 and shownGui(d) then
 				local t = string.lower(d.Text)
-				for _, ph in ipairs(HIDER_PHRASES) do
-					if t:find(ph, 1, true) then guiCache.r, guiCache.s = "hider", 'teks UI "' .. d.Text .. '"' return end
+				if not guiCache.round then
+					for _, ph in ipairs(ROUND_PHRASES) do
+						if t:find(ph, 1, true) then guiCache.round = true break end
+					end
 				end
-				for _, ph in ipairs(SEEKER_PHRASES) do
-					if t:find(ph, 1, true) then guiCache.r, guiCache.s = "seeker", 'teks UI "' .. d.Text .. '"' return end
+				if not guiCache.r then
+					for _, ph in ipairs(HIDER_PHRASES) do
+						if t:find(ph, 1, true) then guiCache.r, guiCache.s = "hider", 'teks UI "' .. d.Text .. '"' break end
+					end
+				end
+				if not guiCache.r then
+					for _, ph in ipairs(SEEKER_PHRASES) do
+						if t:find(ph, 1, true) then guiCache.r, guiCache.s = "seeker", 'teks UI "' .. d.Text .. '"' break end
+					end
 				end
 			end
 		end
 	end)
-	return guiCache.r, guiCache.s
+	return guiCache.r, guiCache.s, guiCache.round
+end
+local function guiRole()
+	local r, sr = guiScan()
+	return r, sr
 end
 
 -- return role, sumber, tingkat ("kuat" | "sedang" | "lemah")
-local function roleEvidence(p)
+local function roleEvidenceRaw(p)
 	local r, s = scanInstRole(p, true)
 	if r then return r, s, "kuat" end
 	r, s = scanInstRole(p.Character, true)
@@ -263,6 +286,16 @@ local function roleEvidence(p)
 	r = teamMinority(p)
 	if r then return r, "tim minoritas", "lemah" end
 	return nil
+end
+
+local evCache = {}
+local function roleEvidence(p)
+	local now = os.clock()
+	local c = evCache[p]
+	if c and now - c.t < 0.4 then return c.r, c.s, c.l end
+	local r, s2, l = roleEvidenceRaw(p)
+	evCache[p] = { t = now, r = r, s = s2, l = l }
+	return r, s2, l
 end
 
 local function strongRole(p)
@@ -291,26 +324,25 @@ local function myRole()
 	return nil
 end
 
--- daftar seeker. return list, pasti(true/false)
-local function seekerList()
-	local strong, weak, all = {}, {}, {}
+ -- ronde aktif? (hindari teleport di lobby / saat baru masuk game)
+local function roundActive()
+	if State.RoleMode ~= "Auto" then return true end   -- manual = kamu yang memutuskan
+	local _, _, round = guiScan()
+	if round then return true end
+	local r, _, lvl = roleEvidence(LP)
+	if r and lvl ~= "lemah" then return true end
 	for _, p in ipairs(Players:GetPlayers()) do
-		if p ~= LP and alive(p) then
-			all[#all + 1] = p
-			local s = strongRole(p)
-			if s == "seeker" then strong[#strong + 1] = p
-			elseif s ~= "hider" and weakRole(p) == "seeker" then weak[#weak + 1] = p end
-		end
+		if p ~= LP and strongRole(p) == "seeker" then return true end
 	end
-	if #strong > 0 then return strong, true end
-	if #weak > 0 then return weak, true end
-	return all, false
+	return false
 end
 
--- player dianggap "metong" kalau mati / karakter hilang / punya flag tertangkap
+-- player dianggap "metong": HP 0 / state Dead / karakter hilang / flag tertangkap
 local function isDown(p)
 	if not p or not p.Parent then return true end
-	if not alive(p) then return true end
+	local h = humOf(p)
+	if h and (h.Health <= 0 or h:GetState() == Enum.HumanoidStateType.Dead) then return true end
+	if not rootOf(p) then return true end
 	local function flagged(inst)
 		if not inst then return false end
 		local okA, attrs = pcall(function() return inst:GetAttributes() end)
@@ -327,10 +359,26 @@ local function isDown(p)
 	return flagged(p) or flagged(p.Character)
 end
 
+-- daftar seeker. return list, pasti(true/false)
+local function seekerList()
+	local strong, weak, all = {}, {}, {}
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= LP and not isDown(p) then
+			all[#all + 1] = p
+			local s = strongRole(p)
+			if s == "seeker" then strong[#strong + 1] = p
+			elseif s ~= "hider" and weakRole(p) == "seeker" then weak[#weak + 1] = p end
+		end
+	end
+	if #strong > 0 then return strong, true end
+	if #weak > 0 then return weak, true end
+	return all, false
+end
+
 local function hiderList()
 	local out = {}
 	for _, p in ipairs(Players:GetPlayers()) do
-		if p ~= LP and alive(p) and roleOf(p) ~= "seeker" and not isDown(p) then out[#out + 1] = p end
+		if p ~= LP and not isDown(p) and roleOf(p) ~= "seeker" then out[#out + 1] = p end
 	end
 	return out
 end
@@ -414,7 +462,8 @@ local function targetInfo(p)
 				info.pos = sum / #cv
 				for i = 1, math.min(#cv, 5) do info.parts[i] = cv[i] end
 			else
-				local owned = (c and c.ownedTry and now - c.ownedTry < 2 and c.owned) or findOwnedObject(p)
+				local owned
+				if c and c.ownedTry and now - c.ownedTry < 2 then owned = c.owned else owned = findOwnedObject(p) end
 				info.ownedTry, info.owned = now, owned
 				if owned and owned.Parent then
 					local cen = instCenter(owned)
@@ -485,7 +534,7 @@ local function stickyPick(list)
 	local first = list[1]
 	if not first then pick.p = nil return nil end
 	local cur = pick.p
-	if cur and cur.Parent and table.find(list, cur) then
+	if cur and cur.Parent and not isDown(cur) and table.find(list, cur) then
 		if os.clock() - pick.t < 1.5 or distTo(cur) <= distTo(first) * 1.35 + 20 then return cur end
 	end
 	pick.p, pick.t = first, os.clock()
@@ -659,7 +708,7 @@ function Hub.Notify(o)
 		local t = { wrap = wrap, card = card, key = o.key }
 		activeToasts[#activeToasts + 1] = t
 		if o.key then toastByKey[o.key] = t end
-		track(x.MouseButton1Click:Connect(function() dismissToast(t) end))
+		x.MouseButton1Click:Connect(function() dismissToast(t) end)
 		TweenService:Create(card, TweenInfo.new(0.3, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Position = UDim2.new(0, 0, 0, 0) }):Play()
 		task.delay(dur, function() dismissToast(t) end)
 	end)
@@ -1152,6 +1201,7 @@ end
 -- clone seluruh karakter target (baju/aksesoris lengkap), pose di-sync tiap frame
 local function buildCharModel(char)
 	clearCharModel()
+	Char.src = char
 	if not char then return end
 	pcall(function() char.Archivable = true end)
 	local ok, m = pcall(function() return char:Clone() end)
@@ -1247,7 +1297,10 @@ local function updatePanel()
 	end
 
 	local showPanel, hl, list, sure = false, {}, nil, true
-	if role == "hider" and (State.AutoHide or State.AutoDetect) then
+	local active = roundActive()
+	if not active then
+		showPanel = false   -- lobby: panel & ESP dimatikan
+	elseif role == "hider" and (State.AutoHide or State.AutoDetect) then
 		-- kamu SEMBUNYI -> tampilkan PENCARI
 		showPanel = true
 		panelTitle.Text = "PENCARI"
@@ -1305,7 +1358,7 @@ end)
 ---------------------------------------------------------------------
 -- AUTO HIDE
 ---------------------------------------------------------------------
-local Hide = { parts = {}, lastScan = 0, spot = nil, busy = false, lastCalc = 0, bad = {}, lastHit = 0, urgent = false }
+local Hide = { graceUntil = os.clock() + 4, parts = {}, lastScan = 0, spot = nil, busy = false, lastCalc = 0, bad = {}, lastHit = 0, urgent = false }
 
 local function rayParams()
 	local rp = RaycastParams.new()
@@ -1461,11 +1514,11 @@ local function computeBestSpot(urgent)
 	Hide.lastCalc = os.clock()
 	local best
 	pcall(function()
-		if #Hide.parts == 0 or os.clock() - Hide.lastScan > 60 then
+		if #Hide.parts == 0 or os.clock() - Hide.lastScan > 180 then
 			setStatus("Scan map...")
 			scanMap()
 			local okScan = #Hide.parts > 0
-			Notify({ title = "Scan Map", key = "scan", dur = 3, lines = { { okScan and "ok" or "err", okScan and (#Hide.parts .. " part ditemukan") or "part tidak ditemukan" } } })
+			if not Hide.scanNotified or not okScan then Hide.scanNotified = true Notify({ title = "Scan Map", key = "scan", dur = 3, lines = { { okScan and "ok" or "err", okScan and (#Hide.parts .. " part ditemukan") or "part tidak ditemukan" } } }) end
 		end
 		local rp = rayParams()
 		local seekPs = seekerPositions()
@@ -1549,8 +1602,16 @@ end
 task.spawn(function()
 	while Hub.Running do
 		task.wait(0.3)
-		if State.AutoHide and myRole() ~= "seeker" and alive(LP) then
+		local okLoop, err = pcall(function()
+			if not State.AutoHide then Hide.spot = nil return end
+			if myRole() == "seeker" or not alive(LP) then return end
+			if not roundActive() then
+				Hide.spot = nil
+				setStatus("Menunggu ronde dimulai (lobby)...")
+				return
+			end
 			local now = os.clock()
+			if now < Hide.graceUntil then return end
 			local seekPs = seekerPositions()
 			local r = rootOf(LP)
 			local safe = safeStuds()
@@ -1571,35 +1632,31 @@ task.spawn(function()
 			end
 			local urgent = Hide.urgent
 			local need = urgent or (not Hide.spot) or (exposed and now - Hide.lastCalc > 2.5)
-			if need and not Hide.busy then
-				Hide.urgent = false
-				local best = computeBestSpot(urgent)
-				if best then
-					-- pindah kalau: ditembak / belum punya spot / spot baru tersembunyi dari semua pencari / jelas lebih jauh
-					local better = (not best.hasSeeker) or (exposed and best.vis == 0) or best.nearest > nearestD * 1.2 + 15
-					if urgent or not Hide.spot or better then
-						local okMove = goToSpot(best)
-						Hide.spot = best
-						local m = best.hasSeeker and (math.floor(best.nearest / CFG.StudsPerMeter + 0.5) .. "m") or "-"
-						if okMove then
-							setStatus(("Bersembunyi (jarak pencari %s)"):format(m))
-							Notify({ title = urgent and "Posisi Aman" or "Auto Hide", key = "hide", lines = {
-								{ "ok", "Jarak pencari terdekat: " .. m },
-								{ best.vis == 0 and "ok" or "warn", best.vis == 0 and "Terhalang dari pandangan pencari" or "Masih terlihat pencari (spot terbaik yang ada)" },
-							} })
-						else
-							setStatus("Teleport ditolak server")
-							Notify({ title = "Auto Hide", key = "hide", lines = { { "err", "Teleport ditolak / dikembalikan server" } } })
-						end
-					end
-				else
-					setStatus("Tidak menemukan spot, coba lagi...")
-					Notify({ title = "Auto Hide", key = "hide", lines = { { "warn", "Tidak menemukan spot aman" } } })
-				end
+			if not need or Hide.busy then return end
+			Hide.urgent = false
+			local best = computeBestSpot(urgent)
+			if not best then
+				setStatus("Tidak menemukan spot, coba lagi...")
+				Notify({ title = "Auto Hide", key = "hide", lines = { { "warn", "Tidak menemukan spot aman" } } })
+				return
 			end
-		elseif not State.AutoHide then
-			Hide.spot = nil
-		end
+			local better = (not best.hasSeeker) or (exposed and best.vis == 0) or best.nearest > nearestD * 1.2 + 15
+			if not (urgent or not Hide.spot or better) then return end
+			local okMove = goToSpot(best)
+			Hide.spot = best
+			local m = best.hasSeeker and (math.floor(best.nearest / CFG.StudsPerMeter + 0.5) .. "m") or "-"
+			if okMove then
+				setStatus(("Bersembunyi (jarak pencari %s)"):format(m))
+				Notify({ title = urgent and "Posisi Aman" or "Auto Hide", key = "hide", lines = {
+					{ "ok", "Jarak pencari terdekat: " .. m },
+					{ best.vis == 0 and "ok" or "warn", best.vis == 0 and "Terhalang dari pandangan pencari" or "Masih terlihat pencari (spot terbaik yang ada)" },
+				} })
+			else
+				setStatus("Teleport ditolak server")
+				Notify({ title = "Auto Hide", key = "hide", lines = { { "err", "Teleport ditolak / dikembalikan server" } } })
+			end
+		end)
+		if not okLoop then warn("[VERX] AutoHide: " .. tostring(err)) end
 	end
 end)
 
@@ -1647,6 +1704,7 @@ local function hookChar(char)
 	clearCharConns()
 	Hide.spot = nil
 	Hide.urgent = false
+	Hide.graceUntil = os.clock() + 4   -- jangan langsung teleport saat spawn / masuk game
 	watchInst(char, charConns)
 	task.spawn(function()
 		local hum = char:WaitForChild("Humanoid", 10)
@@ -1742,17 +1800,21 @@ local function releaseTarget() curTarget, lostSince, aimPos = nil, nil, nil end
 task.spawn(function()
 	while Hub.Running do
 		task.wait(0.1)
-		if State.AutoKill and State.AutoDetect and myRole() == "seeker" and alive(LP) then
+		local okLoop, err = pcall(function()
+			if not (State.AutoKill and State.AutoDetect and myRole() == "seeker" and alive(LP) and roundActive()) then
+				releaseTarget()
+				return
+			end
 			local now = os.clock()
 
-			-- 1) target sekarang sudah metong? -> catat, lalu cari baru
+			-- 1) target sekarang sudah metong -> cari yang baru
 			if curTarget and isDown(curTarget) then
 				killedUntil[curTarget] = now + 12
 				Notify({ title = "Auto Kill", key = "kill_done", lines = { { "ok", "Metong: " .. curTarget.Name } } })
 				releaseTarget()
 			end
 
-			-- 2) belum punya target -> ambil yang terdekat, lalu KUNCI
+			-- 2) belum punya target -> ambil yang terdekat (yang masih hidup), lalu KUNCI
 			if not curTarget then
 				for _, p in ipairs(sortByDistance(hiderList())) do
 					if (not killedUntil[p] or killedUntil[p] < now) and targetPos(p) then
@@ -1763,14 +1825,16 @@ task.spawn(function()
 				end
 			end
 
-			-- 3) serang target terkunci (tidak ganti target walau lama)
+			-- 3) serang target terkunci
 			local myRoot = rootOf(LP)
 			local info = curTarget and targetInfo(curTarget)
 			if curTarget and myRoot and info and info.pos then
 				lostSince = nil
 				local d = (info.pos - myRoot.Position).Magnitude
-				local los = not Workspace:Raycast(myRoot.Position + Vector3.new(0, 1.5, 0), info.pos - (myRoot.Position + Vector3.new(0, 1.5, 0)), rayParams())
-				if d > CFG.KillRange or not los then
+				local origin = myRoot.Position + Vector3.new(0, 1.5, 0)
+				local los = not Workspace:Raycast(origin, info.pos - origin, rayParams())
+				-- mendekat hanya kalau terlalu jauh, atau terhalang DAN masih agak jauh (hindari teleport berulang)
+				if d > CFG.KillRange or (not los and d > 12) then
 					local flat = Vector3.new(myRoot.Position.X - info.pos.X, 0, myRoot.Position.Z - info.pos.Z)
 					flat = flat.Magnitude > 0.1 and flat.Unit or Vector3.new(0, 0, 1)
 					local np = info.pos + flat * 9 + Vector3.new(0, 2, 0)
@@ -1792,9 +1856,8 @@ task.spawn(function()
 				aimPos = nil
 				setStatus("Tidak ada target.")
 			end
-		else
-			releaseTarget()
-		end
+		end)
+		if not okLoop then warn("[VERX] AutoKill: " .. tostring(err)) end
 	end
 end)
 
@@ -1804,15 +1867,25 @@ end)
 task.spawn(function()
 	while Hub.Running do
 		task.wait(1.5)
-		local r = myRole()
-		pcall(renderRoleBtn)
-		if r == nil and not (State.AutoHide and Hide.spot) then
-			setStatus("Role belum terdeteksi — tap tombol Role untuk set manual.")
-		elseif not State.AutoHide and not State.AutoKill then
-			setStatus("Role: " .. roleName(r))
-		end
+		pcall(function()
+			local r = myRole()
+			pcall(renderRoleBtn)
+			if (State.AutoHide or State.AutoDetect or State.AutoKill) and not roundActive() then
+				setStatus("Menunggu ronde dimulai (lobby)...")
+			elseif r == nil and not (State.AutoHide and Hide.spot) then
+				setStatus("Role belum terdeteksi — tap tombol Role untuk set manual.")
+			elseif not State.AutoHide and not State.AutoKill then
+				setStatus("Role: " .. roleName(r))
+			end
+		end)
 	end
 end)
+
+track(Players.PlayerRemoving:Connect(function(p)
+	infoCache[p], stillSince[p], evCache[p], killedUntil[p] = nil, nil, nil, nil
+	if highlights[p] then pcall(function() highlights[p]:Destroy() end) highlights[p] = nil end
+	if pick.p == p then pick.p = nil end
+end))
 
 function Hub.Unload()
 	Hub.Running = false
