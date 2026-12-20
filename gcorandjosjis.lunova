@@ -41,22 +41,24 @@ local CFG = {
 	SeekerWords = { "seek", "hunt", "chase", "chaser", "kill", "murder", "finder", "pencari", "penjaga", "pemburu", "penangkap", "catcher", "tagger", "monster", "beast", "guard", "enemy", "predator" },
 	-- "embunyi" menangkap: sembunyi, bersembunyi, penyembunyi, menyembunyikan
 	HiderWords  = { "hid", "embunyi", "surviv", "runner", "prey", "civilian", "victim", "escape" },
-	WeaponWords = { "knife", "sword", "net", "catch", "tag", "bat", "axe", "hammer", "weapon", "pisau", "pedang", "scythe", "claw" },
+	WeaponWords = { "knife", "sword", "net", "catch", "tag", "bat", "axe", "hammer", "weapon", "pisau", "pedang", "scythe", "claw", "blaster", "gun", "pistol", "rifle", "shoot", "tembak", "senapan", "launcher", "laser" },
 	BoolSeekerNames = { "Seeker", "IsSeeker", "IsHunter", "Hunter", "Killer", "IsKiller", "IsIt", "Chaser", "IsChaser" },
 	StringRoleNames = { "Role", "Team", "Type", "PlayerRole", "GameRole" },
 	LifeWords   = { "heart", "hati", "life", "lives", "nyawa", "hp" },
 	CaughtWords = { "caught", "tertangkap", "tagged", "captured", "found" },
 	StudsPerMeter = 1 / 0.28,
-	SafeOptions = { 50, 100, 150, 250 },   -- jarak aman dari pencari (meter), tap tombol untuk ganti
+	SafeOptions = { 0, 100, 250, 500 },    -- jarak aman (meter). 0 = MAKS / tanpa batas jarak (default)
+	DownWords = { "caught", "tertangkap", "captured", "eliminated", "dead", "spectat", "ghost", "tagged" },
 	KillRange = 22,
 	KillTargetTimeout = 3.5,
 	HideSamples = 420,
 	HidePathChecks = 18,
 	HideRecheck = 6,
 	SaveFile = "VERX_HUB_HideSeek.json",
+	BgImage = "rbxassetid://105822856932460",   -- background window
 }
 
-local State = { AutoHide = false, AutoDetect = false, AutoKill = false, CamPreview = true, RoleMode = "Auto", SafeM = 100 }
+local State = { AutoHide = false, AutoDetect = false, AutoKill = false, CamPreview = true, RoleMode = "Auto", SafeDist = 0 }
 
 local function lower(s) return string.lower(tostring(s or "")) end
 local function matchAny(s, list)
@@ -75,7 +77,9 @@ local function save()
 	pcall(function() if writefile then writefile(CFG.SaveFile, HttpService:JSONEncode(State)) end end)
 end
 
-local function safeStuds() return State.SafeM * CFG.StudsPerMeter end
+-- 0 = tanpa batas jarak
+local function safeStuds() return State.SafeDist * CFG.StudsPerMeter end
+local function safeLabel() return State.SafeDist == 0 and "Maks (tanpa batas)" or (State.SafeDist .. "m") end
 
 ---------------------------------------------------------------------
 -- HELPER PLAYER
@@ -121,29 +125,57 @@ local function textRole(str)
 	return nil
 end
 
-local function scanInstRole(inst)
+local function roleName(r) return r == "seeker" and "Pencari" or (r == "hider" and "Penyembunyi" or "?") end
+
+local function inList(name, list)
+	local n = string.lower(tostring(name))
+	for _, w in ipairs(list) do if string.lower(w) == n then return true end end
+	return false
+end
+
+-- baca role dari 1 instance. exact=true: hanya nama baku (kuat). exact=false: nama longgar (hanya flag TRUE yang dihitung)
+-- return role, sumber
+local function scanInstRole(inst, exact)
 	if not inst then return nil end
 	local okA, attrs = pcall(function() return inst:GetAttributes() end)
 	if okA and attrs then
 		for name, v in pairs(attrs) do
-			if type(v) == "boolean" then
-				local nr = textRole(name)
-				if nr == "seeker" then return v and "seeker" or "hider" end
-				if nr == "hider" and v then return "hider" end
-			elseif type(v) == "string" then
-				local r = textRole(v)
-				if r and (textRole(name) or table.find(CFG.StringRoleNames, name)) then return r end
+			if exact then
+				if type(v) == "boolean" and inList(name, CFG.BoolSeekerNames) then
+					return v and "seeker" or "hider", "attr " .. name .. "=" .. tostring(v)
+				elseif type(v) == "string" and inList(name, CFG.StringRoleNames) then
+					local r = textRole(v)
+					if r then return r, "attr " .. name .. "=" .. v end
+				end
+			else
+				if type(v) == "boolean" and v then
+					local r = textRole(name)
+					if r then return r, "attr " .. name end
+				elseif type(v) == "string" and textRole(name) then
+					local r = textRole(v)
+					if r then return r, "attr " .. name .. "=" .. v end
+				end
 			end
 		end
 	end
 	for _, ch in ipairs(inst:GetChildren()) do
 		if ch:IsA("BoolValue") then
-			local nr = textRole(ch.Name)
-			if nr == "seeker" then return ch.Value and "seeker" or "hider" end
-			if nr == "hider" and ch.Value then return "hider" end
+			if exact then
+				if inList(ch.Name, CFG.BoolSeekerNames) then return ch.Value and "seeker" or "hider", "value " .. ch.Name .. "=" .. tostring(ch.Value) end
+			elseif ch.Value then
+				local r = textRole(ch.Name)
+				if r then return r, "value " .. ch.Name end
+			end
 		elseif ch:IsA("StringValue") then
-			local r = textRole(ch.Value)
-			if r and (textRole(ch.Name) or table.find(CFG.StringRoleNames, ch.Name)) then return r end
+			if exact then
+				if inList(ch.Name, CFG.StringRoleNames) then
+					local r = textRole(ch.Value)
+					if r then return r, "value " .. ch.Name .. "=" .. ch.Value end
+				end
+			elseif textRole(ch.Name) then
+				local r = textRole(ch.Value)
+				if r then return r, "value " .. ch.Name .. "=" .. ch.Value end
+			end
 		end
 	end
 	return nil
@@ -154,16 +186,17 @@ local function heldTool(p)
 	return c and c:FindFirstChildOfClass("Tool")
 end
 
-local function hasWeapon(p)
+local function weaponOf(p)
 	local function check(c)
-		if not c then return false end
+		if not c then return nil end
 		for _, t in ipairs(c:GetChildren()) do
-			if t:IsA("Tool") and matchAny(t.Name, CFG.WeaponWords) then return true end
+			if t:IsA("Tool") and matchAny(t.Name, CFG.WeaponWords) then return t.Name end
 		end
-		return false
+		return nil
 	end
 	return check(p.Character) or check(p:FindFirstChildOfClass("Backpack"))
 end
+local function hasWeapon(p) return weaponOf(p) ~= nil end
 
 local function teamMinority(p)
 	local counts, n = {}, 0
@@ -180,34 +213,80 @@ local function teamMinority(p)
 	return nil
 end
 
--- petunjuk KUAT: attribute / value / nama tim
-local function strongRole(p)
-	local r = scanInstRole(p) or scanInstRole(p.Character)
-	if r then return r end
+-- role kita dari teks UI game ("Kamu adalah Penyembunyi", "You are the Seeker", dst.)
+local HIDER_PHRASES = { "kamu penyembunyi", "kamu adalah penyembunyi", "anda penyembunyi", "kamu seorang penyembunyi", "you are a hider", "you are hider", "you are hiding", "kamu bersembunyi" }
+local SEEKER_PHRASES = { "kamu pencari", "kamu adalah pencari", "anda pencari", "kamu seorang pencari", "you are the seeker", "you are a seeker", "you are seeker" }
+local guiCache = { t = -10, r = nil, s = nil }
+local function guiRole()
+	local now = os.clock()
+	if now - guiCache.t < 1.5 then return guiCache.r, guiCache.s end
+	guiCache.t, guiCache.r, guiCache.s = now, nil, nil
+	local ok = pcall(function()
+		local n = 0
+		for _, d in ipairs(PG:GetDescendants()) do
+			n += 1
+			if n > 2500 then break end
+			if (d:IsA("TextLabel") or d:IsA("TextButton")) and d.Visible and d.Text ~= "" and d.Text:len() < 80 then
+				local t = string.lower(d.Text)
+				for _, ph in ipairs(HIDER_PHRASES) do
+					if t:find(ph, 1, true) then guiCache.r, guiCache.s = "hider", 'teks UI "' .. d.Text .. '"' return end
+				end
+				for _, ph in ipairs(SEEKER_PHRASES) do
+					if t:find(ph, 1, true) then guiCache.r, guiCache.s = "seeker", 'teks UI "' .. d.Text .. '"' return end
+				end
+			end
+		end
+	end)
+	return guiCache.r, guiCache.s
+end
+
+-- return role, sumber, tingkat ("kuat" | "sedang" | "lemah")
+local function roleEvidence(p)
+	local r, s = scanInstRole(p, true)
+	if r then return r, s, "kuat" end
+	r, s = scanInstRole(p.Character, true)
+	if r then return r, s, "kuat" end
 	if p.Team then
 		r = textRole(p.Team.Name)
-		if r then return r end
+		if r then return r, "tim " .. p.Team.Name, "kuat" end
 	end
+	r, s = scanInstRole(p, false)
+	if r then return r, s, "sedang" end
+	r, s = scanInstRole(p.Character, false)
+	if r then return r, s, "sedang" end
+	if p == LP then
+		r, s = guiRole()
+		if r then return r, s, "sedang" end
+	end
+	local w = weaponOf(p)
+	if w then return "seeker", "bawa " .. w, "lemah" end
+	r = teamMinority(p)
+	if r then return r, "tim minoritas", "lemah" end
 	return nil
 end
--- petunjuk LEMAH: bawa senjata / tim minoritas
-local function weakRole(p)
-	if hasWeapon(p) then return "seeker" end
-	return teamMinority(p)
+
+local function strongRole(p)
+	local r, _, lvl = roleEvidence(p)
+	if r and lvl ~= "lemah" then return r end
+	return nil
 end
-local function roleOf(p) return strongRole(p) or weakRole(p) end
+local function weakRole(p)
+	local r, _, lvl = roleEvidence(p)
+	if r and lvl == "lemah" then return r end
+	return nil
+end
+local function roleOf(p) return (roleEvidence(p)) end
 
 local function myRole()
-	if State.RoleMode == "Hider" then return "hider" end
-	if State.RoleMode == "Seeker" then return "seeker" end
-	local r = strongRole(LP)
-	if r then return r end
+	if State.RoleMode == "Hider" then return "hider", "manual" end
+	if State.RoleMode == "Seeker" then return "seeker", "manual" end
+	local r, s, lvl = roleEvidence(LP)
+	if r and lvl ~= "lemah" then return r, s end
 	-- tanpa petunjuk kuat: kalau Auto Hide aktif, kamu pasti penyembunyi
-	if State.AutoHide then return "hider" end
-	r = weakRole(LP)
-	if r then return r end
+	if State.AutoHide then return "hider", "Auto Hide aktif" end
+	if r then return r, s end
 	for _, p in ipairs(Players:GetPlayers()) do
-		if p ~= LP and strongRole(p) == "seeker" then return "hider" end
+		if p ~= LP and strongRole(p) == "seeker" then return "hider", "ada pencari lain: " .. p.Name end
 	end
 	return nil
 end
@@ -228,10 +307,30 @@ local function seekerList()
 	return all, false
 end
 
+-- player dianggap "metong" kalau mati / karakter hilang / punya flag tertangkap
+local function isDown(p)
+	if not p or not p.Parent then return true end
+	if not alive(p) then return true end
+	local function flagged(inst)
+		if not inst then return false end
+		local okA, attrs = pcall(function() return inst:GetAttributes() end)
+		if okA and attrs then
+			for name, v in pairs(attrs) do
+				if v == true and matchAny(name, CFG.DownWords) then return true end
+			end
+		end
+		for _, ch in ipairs(inst:GetChildren()) do
+			if ch:IsA("BoolValue") and ch.Value and matchAny(ch.Name, CFG.DownWords) then return true end
+		end
+		return false
+	end
+	return flagged(p) or flagged(p.Character)
+end
+
 local function hiderList()
 	local out = {}
 	for _, p in ipairs(Players:GetPlayers()) do
-		if p ~= LP and alive(p) and roleOf(p) ~= "seeker" then out[#out + 1] = p end
+		if p ~= LP and alive(p) and roleOf(p) ~= "seeker" and not isDown(p) then out[#out + 1] = p end
 	end
 	return out
 end
@@ -469,22 +568,22 @@ local function bar(parent, w, h, cx, cy, rot, col)
 	}, parent)
 end
 
+-- icon garis polos (tanpa lingkaran / tanpa emoji), warna sesuai jenis
 local function drawIcon(parent, kind)
 	local col = KCOL[kind] or KCOL.info
-	local ic = N("Frame", { Size = UDim2.fromOffset(18, 18), Position = UDim2.fromOffset(0, 1), BackgroundColor3 = col, BorderSizePixel = 0 }, parent)
-	corner(ic, kind == "warn" and 5 or 9)
+	local ic = N("Frame", { Size = UDim2.fromOffset(18, 18), Position = UDim2.fromOffset(0, 1), BackgroundTransparency = 1 }, parent)
 	if kind == "ok" then
-		bar(ic, 6, 2, 5.5, 11, 45, GLYPH)
-		bar(ic, 10, 2, 10.5, 9, -50, GLYPH)
+		bar(ic, 7, 3, 5, 11, 45, col)
+		bar(ic, 13, 3, 11, 8.5, -50, col)
 	elseif kind == "err" then
-		bar(ic, 11, 2, 9, 9, 45, GLYPH)
-		bar(ic, 11, 2, 9, 9, -45, GLYPH)
+		bar(ic, 15, 3, 9, 9, 45, col)
+		bar(ic, 15, 3, 9, 9, -45, col)
 	elseif kind == "warn" then
-		bar(ic, 2, 7, 9, 7, 0, GLYPH)
-		bar(ic, 2, 2, 9, 13, 0, GLYPH)
+		bar(ic, 3, 9, 9, 6, 0, col)
+		bar(ic, 3, 3, 9, 14.5, 0, col)
 	else
-		bar(ic, 2, 2, 9, 5, 0, GLYPH)
-		bar(ic, 2, 7, 9, 11, 0, GLYPH)
+		bar(ic, 3, 3, 9, 3.5, 0, col)
+		bar(ic, 3, 9, 9, 11, 0, col)
 	end
 	return ic
 end
@@ -570,13 +669,23 @@ local Notify = Hub.Notify
 ---------------------------------------------------------------------
 -- WINDOW UTAMA
 ---------------------------------------------------------------------
-local WIN_H = 366
+local WIN_H = 330
 local win = N("Frame", {
-	Name = "Main", Size = UDim2.fromOffset(250, WIN_H), Position = UDim2.new(0, 12, 0, 70),
+	Name = "Main", Size = UDim2.fromOffset(250, WIN_H), Position = UDim2.new(0, 12, 0, 40),
 	BackgroundColor3 = T.Panel, BorderSizePixel = 0, Active = true,
 }, gui)
 corner(win, 12)
 N("UIStroke", { Thickness = 1, Color = Color3.new(1, 1, 1), Transparency = 0.85 }, win)
+-- background gambar + lapisan gelap tipis supaya teks tetap terbaca
+do
+	local bgImg = N("ImageLabel", {
+		Name = "Bg", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Image = CFG.BgImage,
+		ScaleType = Enum.ScaleType.Crop, ImageTransparency = 0.1, ZIndex = 0,
+	}, win)
+	corner(bgImg, 12)
+	local shade = N("Frame", { Name = "Shade", Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.fromRGB(8, 12, 26), BackgroundTransparency = 0.45, BorderSizePixel = 0, ZIndex = 0 }, win)
+	corner(shade, 12)
+end
 
 local header = N("Frame", { Size = UDim2.new(1, 0, 0, 34), BackgroundTransparency = 1, Active = true }, win)
 N("TextLabel", {
@@ -585,7 +694,7 @@ N("TextLabel", {
 	TextColor3 = T.Text, TextXAlignment = Enum.TextXAlignment.Left,
 }, header)
 local minBtn = N("TextButton", {
-	Size = UDim2.fromOffset(28, 24), Position = UDim2.new(1, -34, 0, 5), BackgroundColor3 = T.Card,
+	Size = UDim2.fromOffset(28, 24), Position = UDim2.new(1, -34, 0, 5), BackgroundColor3 = T.Card, BackgroundTransparency = 0.3,
 	Text = "–", Font = Enum.Font.GothamBold, TextSize = 16, TextColor3 = T.Text, AutoButtonColor = true,
 }, header)
 corner(minBtn, 6)
@@ -599,14 +708,14 @@ local statusLbl
 local function setStatus(t) if statusLbl then statusLbl.Text = t end end
 
 local function addToggle(title, desc, key, order, cb)
-	local row = N("Frame", { Size = UDim2.new(1, 0, 0, 50), BackgroundColor3 = T.Card, LayoutOrder = order }, body)
+	local row = N("Frame", { Size = UDim2.new(1, 0, 0, 44), BackgroundColor3 = T.Card, BackgroundTransparency = 0.3, LayoutOrder = order }, body)
 	corner(row, 8)
 	N("TextLabel", {
-		Size = UDim2.new(1, -64, 0, 20), Position = UDim2.fromOffset(10, 5), BackgroundTransparency = 1,
+		Size = UDim2.new(1, -64, 0, 20), Position = UDim2.fromOffset(10, 3), BackgroundTransparency = 1,
 		Text = title, Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = T.Text, TextXAlignment = Enum.TextXAlignment.Left,
 	}, row)
 	N("TextLabel", {
-		Size = UDim2.new(1, -64, 0, 22), Position = UDim2.fromOffset(10, 24), BackgroundTransparency = 1,
+		Size = UDim2.new(1, -64, 0, 20), Position = UDim2.fromOffset(10, 22), BackgroundTransparency = 1,
 		Text = desc, Font = Enum.Font.Gotham, TextSize = 10, TextWrapped = true, TextColor3 = T.Muted,
 		TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
 	}, row)
@@ -629,7 +738,7 @@ end
 
 local function addButton(order)
 	local b = N("TextButton", {
-		Size = UDim2.new(1, 0, 0, 30), BackgroundColor3 = T.Card, LayoutOrder = order, Text = "",
+		Size = UDim2.new(1, 0, 0, 28), BackgroundColor3 = T.Card, BackgroundTransparency = 0.3, LayoutOrder = order, Text = "",
 		Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = T.Text,
 	}, body)
 	corner(b, 8)
@@ -655,27 +764,62 @@ addToggle("Auto Kill", "Otomatis serang player yang bersembunyi", "AutoKill", 3,
 end)
 addToggle("ESP Kamera", "Preview kamera lokasi pencari / persembunyi", "CamPreview", 4)
 
-local roleBtn = addButton(5)
-local function renderRoleBtn() roleBtn.Text = "Role: " .. State.RoleMode .. "  (tap untuk ganti)" end
+local roleRow = N("Frame", { Size = UDim2.new(1, 0, 0, 28), BackgroundTransparency = 1, LayoutOrder = 5 }, body)
+local roleBtn = N("TextButton", {
+	Size = UDim2.new(0.68, -3, 1, 0), BackgroundColor3 = T.Card, BackgroundTransparency = 0.3, Text = "", Font = Enum.Font.GothamMedium, TextSize = 11, TextColor3 = T.Text,
+}, roleRow)
+corner(roleBtn, 8)
+local dbgBtn = N("TextButton", {
+	Size = UDim2.new(0.32, -3, 1, 0), Position = UDim2.new(0.68, 3, 0, 0), BackgroundColor3 = T.Card, BackgroundTransparency = 0.3, Text = "Cek Role",
+	Font = Enum.Font.GothamMedium, TextSize = 11, TextColor3 = T.Accent,
+}, roleRow)
+corner(dbgBtn, 8)
+local function renderRoleBtn()
+	local r = myRole()
+	roleBtn.Text = "Role: " .. State.RoleMode .. (r and (" > " .. roleName(r)) or " > ?")
+end
 renderRoleBtn()
 track(roleBtn.MouseButton1Click:Connect(function()
 	State.RoleMode = (State.RoleMode == "Auto" and "Hider") or (State.RoleMode == "Hider" and "Seeker") or "Auto"
 	renderRoleBtn(); save()
+	Notify({ title = "Role", key = "rolebtn", dur = 3, lines = { { "info", "Mode: " .. State.RoleMode .. (State.RoleMode == "Auto" and " (deteksi otomatis)" or " (manual)") } } })
+end))
+-- tampilkan bukti deteksi role supaya gampang diperbaiki
+track(dbgBtn.MouseButton1Click:Connect(function()
+	local lines = {}
+	local r, src = myRole()
+	local _, esrc, lvl = roleEvidence(LP)
+	lines[#lines + 1] = { r and "ok" or "err", "Kamu: " .. roleName(r) .. " (" .. tostring(src or esrc or "tidak ada petunjuk") .. (lvl and (", " .. lvl) or "") .. ")" }
+	local at = {}
+	local okA, attrs = pcall(function() return LP:GetAttributes() end)
+	if okA then for k, v in pairs(attrs) do at[#at + 1] = k .. "=" .. tostring(v) end end
+	for _, ch in ipairs(LP:GetChildren()) do
+		if ch:IsA("ValueBase") then at[#at + 1] = ch.Name .. "=" .. tostring(ch.Value) end
+	end
+	lines[#lines + 1] = { "info", "Tim: " .. (LP.Team and LP.Team.Name or "-") .. "  |  Data: " .. (#at > 0 and string.sub(table.concat(at, ", "), 1, 90) or "-") }
+	local others = {}
+	for _, p in ipairs(Players:GetPlayers()) do if p ~= LP then others[#others + 1] = p end end
+	for i = 1, math.min(#others, 3) do
+		local p = others[i]
+		local pr, ps, pl = roleEvidence(p)
+		lines[#lines + 1] = { pr and "info" or "warn", p.Name .. ": " .. roleName(pr) .. (ps and (" (" .. ps .. ")") or "") }
+	end
+	Notify({ title = "Cek Role", key = "dbg", dur = 12, lines = lines })
 end))
 
 local safeBtn = addButton(6)
-local function renderSafeBtn() safeBtn.Text = "Jarak aman: " .. State.SafeM .. "m  (tap ganti)" end
+local function renderSafeBtn() safeBtn.Text = "Jarak aman: " .. safeLabel() .. "  (tap)" end
 renderSafeBtn()
 track(safeBtn.MouseButton1Click:Connect(function()
 	local opts = CFG.SafeOptions
-	local idx = table.find(opts, State.SafeM) or 0
-	State.SafeM = opts[idx % #opts + 1]
+	local idx = table.find(opts, State.SafeDist) or 0
+	State.SafeDist = opts[idx % #opts + 1]
 	renderSafeBtn(); save()
-	Notify({ title = "Jarak Aman", key = "tg_safe", lines = { { "info", "Minimal " .. State.SafeM .. "m dari pencari" } } })
+	Notify({ title = "Jarak Aman", key = "tg_safe", lines = { { "info", State.SafeDist == 0 and "Tanpa batas: cari spot sejauh & seterlindung mungkin" or ("Minimal " .. State.SafeDist .. "m dari pencari") } } })
 end))
 
 statusLbl = N("TextLabel", {
-	Size = UDim2.new(1, 0, 0, 30), BackgroundTransparency = 1, LayoutOrder = 7, Text = "Siap.",
+	Size = UDim2.new(1, 0, 0, 26), BackgroundTransparency = 1, LayoutOrder = 7, Text = "Siap.",
 	Font = Enum.Font.Gotham, TextSize = 11, TextWrapped = true, TextColor3 = T.Muted,
 	TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
 }, body)
@@ -1095,11 +1239,11 @@ track(RunService.RenderStepped:Connect(function(dt) pcall(stepCam, dt) end))
 ---------------------------------------------------------------------
 local lastRole = nil
 local function updatePanel()
-	local role = myRole()
+	local role, roleSrc = myRole()
 	local now = os.clock()
 	if role ~= lastRole then
 		lastRole = role
-		if role then Notify({ title = "Role Terdeteksi", key = "role", lines = { { "info", "Kamu: " .. roleName(role) } } }) end
+		if role then Notify({ title = "Role Terdeteksi", key = "role", lines = { { "info", "Kamu: " .. roleName(role) }, { "info", "Sumber: " .. tostring(roleSrc or "-") } } }) end
 	end
 
 	local showPanel, hl, list, sure = false, {}, nil, true
@@ -1214,15 +1358,21 @@ end
 
 -- ambil part, condong ke yang JAUH dari pencari (support jarak jauh)
 local function pickPart(parts, seekPs, minD)
-	local part
+	local best, bestD
 	for _ = 1, 4 do
-		part = parts[math.random(1, #parts)]
-		if #seekPs == 0 or (part and part.Parent and minDist(part.Position, seekPs) >= minD) then break end
+		local part = parts[math.random(1, #parts)]
+		if part and part.Parent then
+			if #seekPs == 0 then return part end
+			local d = minDist(part.Position, seekPs)
+			if d >= minD then return part end
+			if not bestD or d > bestD then best, bestD = part, d end
+		end
 	end
-	return part
+	return best
 end
 
-local function sampleSpots(rp, seekPs, safe)
+local function sampleSpots(rp, seekPs, safeIn)
+	local safe = safeIn == 0 and 1e9 or safeIn   -- mode Maks: condong ke part paling jauh dari pencari
 	local out = {}
 	local parts = Hide.parts
 	local myRoot = rootOf(LP)
@@ -1267,12 +1417,14 @@ local function evalSpot(c, seekPs, rp, safe)
 	local now = os.clock()
 	local score = c.enc * 3
 	if #seekPs > 0 then
-		score += math.min(c.nd / 5, 60)                         -- makin jauh makin bagus
-		if c.nd < safe then score -= (safe - c.nd) * 0.4 end    -- di bawah jarak aman = penalti
-		for i = 1, math.min(#seekPs, 3) do
+		score += math.min(c.nd / 5, safe == 0 and 400 or 60)    -- makin jauh makin bagus (tanpa batas kalau mode Maks)
+		if safe > 0 and c.nd < safe then score -= (safe - c.nd) * 0.4 end
+		-- terlihat oleh pencari (garis pandang, jarak berapa pun) = jelek; terhalang = bagus
+		c.vis = 0
+		for i = 1, math.min(#seekPs, 6) do
 			local from = seekPs[i] + Vector3.new(0, 1.5, 0)
 			local to = c.pos + Vector3.new(0, 1.5, 0)
-			if Workspace:Raycast(from, to - from, rp) then score += 10 end
+			if Workspace:Raycast(from, to - from, rp) then score += 50 else c.vis += 1 end
 		end
 		-- jalur terdekat dari seeker terdekat
 		local near, nd = seekPs[1], math.huge
@@ -1324,8 +1476,8 @@ local function computeBestSpot(urgent)
 			c.nd = minDist(c.pos, seekPs)
 			local pre = c.enc * 3
 			if #seekPs > 0 then
-				pre += math.min(c.nd / 5, 60)
-				if c.nd < safe then pre -= (safe - c.nd) * 0.4 end
+				pre += math.min(c.nd / 5, safe == 0 and 400 or 60)
+				if safe > 0 and c.nd < safe then pre -= (safe - c.nd) * 0.4 end
 			end
 			for _, b in ipairs(Hide.bad) do
 				if b.t > now and (c.pos - b.pos).Magnitude < 60 then pre -= 60 end
@@ -1343,17 +1495,36 @@ local function computeBestSpot(urgent)
 			end
 			task.wait()
 		end
-		if best then best = { pos = best.pos, score = bestScore, nearest = best.nd, hasSeeker = #seekPs > 0 } end
+		if best then best = { pos = best.pos, score = bestScore, nearest = best.nd, vis = best.vis or 0, hasSeeker = #seekPs > 0 } end
 	end)
 	Hide.busy = false
 	return best
 end
 
+-- teleport tanpa batas jarak + verifikasi (kalau server mengembalikan posisi, coba lagi dengan cara lain)
 local function goToSpot(spot)
-	local r = rootOf(LP)
-	if not r or not spot then return end
-	r.AssemblyLinearVelocity = Vector3.zero
-	r.CFrame = CFrame.new(spot.pos)
+	if not spot then return false end
+	for attempt = 1, 4 do
+		local char = LP.Character
+		local r = rootOf(LP)
+		if not (char and r) then return false end
+		local h = humOf(LP)
+		if h then
+			if h.Sit then h.Sit = false end
+			h.PlatformStand = false
+		end
+		local target = CFrame.new(spot.pos)
+		pcall(function() r.AssemblyLinearVelocity = Vector3.zero r.AssemblyAngularVelocity = Vector3.zero end)
+		if attempt == 1 or attempt == 3 then
+			pcall(function() r.CFrame = target end)
+		else
+			pcall(function() char:PivotTo(target) end)
+		end
+		task.wait(0.35)
+		r = rootOf(LP)
+		if r and (r.Position - spot.pos).Magnitude < 25 then return true end
+	end
+	return false
 end
 
 function Hub.RequestHide(force)
@@ -1389,31 +1560,37 @@ task.spawn(function()
 				for _, sp in ipairs(seekPs) do
 					local d = (sp - r.Position).Magnitude
 					nearestD = math.min(nearestD, d)
-					if d < safe and not exposed then
+					if not exposed then
+						-- terlihat pencari = terancam, BERAPA PUN jaraknya (senjata jarak jauh)
 						local from = sp + Vector3.new(0, 1.5, 0)
 						local to = r.Position + Vector3.new(0, 1.5, 0)
-						if d < safe * 0.25 or not Workspace:Raycast(from, to - from, rp) then exposed = true end
+						if not Workspace:Raycast(from, to - from, rp) then exposed = true end
+						if safe > 0 and d < safe * 0.25 then exposed = true end
 					end
 				end
 			end
 			local urgent = Hide.urgent
-			local need = urgent or (not Hide.spot) or (exposed and now - Hide.lastCalc > CFG.HideRecheck)
+			local need = urgent or (not Hide.spot) or (exposed and now - Hide.lastCalc > 2.5)
 			if need and not Hide.busy then
 				Hide.urgent = false
 				local best = computeBestSpot(urgent)
 				if best then
-					-- pindah hanya kalau memang lebih aman (kecuali ditembak / belum punya spot)
-					local better = (not best.hasSeeker) or best.nearest > nearestD + 15
+					-- pindah kalau: ditembak / belum punya spot / spot baru tersembunyi dari semua pencari / jelas lebih jauh
+					local better = (not best.hasSeeker) or (exposed and best.vis == 0) or best.nearest > nearestD * 1.2 + 15
 					if urgent or not Hide.spot or better then
+						local okMove = goToSpot(best)
 						Hide.spot = best
-						goToSpot(best)
 						local m = best.hasSeeker and (math.floor(best.nearest / CFG.StudsPerMeter + 0.5) .. "m") or "-"
-						setStatus(("Bersembunyi (jarak pencari %s)"):format(m))
-						Notify({ title = urgent and "Posisi Aman" or "Auto Hide", key = "hide", lines = {
-							{ "ok", "Jarak pencari terdekat: " .. m },
-							{ best.hasSeeker and best.nearest >= safe and "ok" or "warn",
-								best.nearest >= safe and ("Di atas jarak aman " .. State.SafeM .. "m") or ("Di bawah jarak aman " .. State.SafeM .. "m (spot terjauh yang ada)") },
-						} })
+						if okMove then
+							setStatus(("Bersembunyi (jarak pencari %s)"):format(m))
+							Notify({ title = urgent and "Posisi Aman" or "Auto Hide", key = "hide", lines = {
+								{ "ok", "Jarak pencari terdekat: " .. m },
+								{ best.vis == 0 and "ok" or "warn", best.vis == 0 and "Terhalang dari pandangan pencari" or "Masih terlihat pencari (spot terbaik yang ada)" },
+							} })
+						else
+							setStatus("Teleport ditolak server")
+							Notify({ title = "Auto Hide", key = "hide", lines = { { "err", "Teleport ditolak / dikembalikan server" } } })
+						end
 					end
 				else
 					setStatus("Tidak menemukan spot, coba lagi...")
@@ -1557,33 +1734,40 @@ local function attack(target, info)
 	end
 end
 
-local blacklist = {}
-local curTarget, curSince = nil, 0
+-- FOKUS 1 target sampai metong, baru cari target berikutnya
+local killedUntil = {}   -- target yang baru metong tidak dipilih lagi sebentar (menghindari respawn/spectator)
+local curTarget, lostSince = nil, nil
+local function releaseTarget() curTarget, lostSince, aimPos = nil, nil, nil end
+
 task.spawn(function()
 	while Hub.Running do
 		task.wait(0.1)
 		if State.AutoKill and State.AutoDetect and myRole() == "seeker" and alive(LP) then
 			local now = os.clock()
-			if curTarget and (not alive(curTarget) or not curTarget.Parent) then
-				Notify({ title = "Auto Kill", key = "kill_done", lines = { { "ok", "Target selesai: " .. curTarget.Name } } })
-				curTarget = nil
+
+			-- 1) target sekarang sudah metong? -> catat, lalu cari baru
+			if curTarget and isDown(curTarget) then
+				killedUntil[curTarget] = now + 12
+				Notify({ title = "Auto Kill", key = "kill_done", lines = { { "ok", "Metong: " .. curTarget.Name } } })
+				releaseTarget()
 			end
-			if curTarget and now - curSince > CFG.KillTargetTimeout then
-				blacklist[curTarget] = now + 5
-				curTarget = nil
-			end
+
+			-- 2) belum punya target -> ambil yang terdekat, lalu KUNCI
 			if not curTarget then
 				for _, p in ipairs(sortByDistance(hiderList())) do
-					if (not blacklist[p] or blacklist[p] < now) and targetPos(p) then
-						curTarget, curSince = p, now
-						Notify({ title = "Auto Kill", key = "kill", dur = 3, lines = { { "info", "Menargetkan " .. p.Name .. "  (" .. metersTo(targetPos(p)) .. "m)" } } })
+					if (not killedUntil[p] or killedUntil[p] < now) and targetPos(p) then
+						curTarget, lostSince = p, nil
+						Notify({ title = "Auto Kill", key = "kill", dur = 3, lines = { { "info", "Fokus: " .. p.Name .. "  (" .. metersTo(targetPos(p)) .. "m)" } } })
 						break
 					end
 				end
 			end
+
+			-- 3) serang target terkunci (tidak ganti target walau lama)
 			local myRoot = rootOf(LP)
 			local info = curTarget and targetInfo(curTarget)
 			if curTarget and myRoot and info and info.pos then
+				lostSince = nil
 				local d = (info.pos - myRoot.Position).Magnitude
 				local los = not Workspace:Raycast(myRoot.Position + Vector3.new(0, 1.5, 0), info.pos - (myRoot.Position + Vector3.new(0, 1.5, 0)), rayParams())
 				if d > CFG.KillRange or not los then
@@ -1596,12 +1780,20 @@ task.spawn(function()
 				aimPos = info.pos
 				attack(curTarget, info)
 				setStatus("Kill: " .. curTarget.Name)
+			elseif curTarget then
+				-- posisi target tidak ketemu: tunggu 6 detik, baru lepas
+				lostSince = lostSince or now
+				aimPos = nil
+				if now - lostSince > 6 then
+					killedUntil[curTarget] = now + 4
+					releaseTarget()
+				end
 			else
 				aimPos = nil
 				setStatus("Tidak ada target.")
 			end
 		else
-			curTarget, aimPos = nil, nil
+			releaseTarget()
 		end
 	end
 end)
@@ -1613,6 +1805,7 @@ task.spawn(function()
 	while Hub.Running do
 		task.wait(1.5)
 		local r = myRole()
+		pcall(renderRoleBtn)
 		if r == nil and not (State.AutoHide and Hide.spot) then
 			setStatus("Role belum terdeteksi — tap tombol Role untuk set manual.")
 		elseif not State.AutoHide and not State.AutoKill then
@@ -1629,4 +1822,4 @@ function Hub.Unload()
 	pcall(function() gui:Destroy() end)
 end
 
-Notify({ title = "VERX HUB v5.4", dur = 4, lines = { { "ok", "Siap digunakan" }, { "info", "Jarak aman: " .. State.SafeM .. "m" } } })
+Notify({ title = "VERX HUB v5.5", dur = 4, lines = { { "ok", "Siap digunakan" }, { "info", "Jarak aman: " .. safeLabel() } } })
