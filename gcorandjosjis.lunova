@@ -82,6 +82,7 @@ local State = {
 	AutoSafeSpot = false,
 	AutoReplay = true,
 	LiveChat = false,
+	Fly = false,
 }
 
 local function lower(s) return string.lower(tostring(s or "")) end
@@ -1394,6 +1395,7 @@ addSectionHeader("Main", "Utama", 10, "All")
 addToggle("Main", "Auto Kill (FFA)", "Serang semua musuh tanpa batas jarak", "AutoKill", 10.2, nil, "FPS")
 addToggle("Main", "Auto Shoot (FFA)", "Bidik & tembak otomatis semua musuh", "FpsShoot", 10.4, nil, "FPS")
 addToggle("Main", "Auto Main Lagi", "Otomatis main lagi / spawn saat mati", "AutoReplay", 10.55, nil, "All")
+addToggle("Main", "Fly", "Terbang bebas mengikuti arah gerak & kamera (semua map)", "Fly", 10.57, nil, "All")
 addToggle("Main", "Enemy ESP", "Tampilkan karakter (box, nama, HP) & lokasi (jarak, tracer)", "EnemyESP", 10.5, function(on)
 	State.EnemyCharESP = on
 	State.EnemyLocESP = on
@@ -1462,6 +1464,7 @@ addToggle("Features", "Auto Claim Game Rewards", "Otomatis klaim reward/hadiah g
 addSectionHeader("Utility", "Sistem & Suara", 30)
 addToggle("Utility", "Sound Loop (5s)", "ID 106696662444015, volume keras", "LoopSound", 31)
 addToggle("Utility", "Auto Main Lagi", "Otomatis main lagi / spawn saat mati", "AutoReplay", 31.5, nil, "All")
+addToggle("Utility", "Fly", "Terbang bebas mengikuti arah gerak & kamera (semua map)", "Fly", 31.55, nil, "All")
 addToggle("Utility", "Live Chat", "Tampilkan notifikasi pesan chat pemain secara real-time", "LiveChat", 31.7, nil, "All")
 addToggle("Utility", "Anti AFK", "Cegah kick karena idle", "AntiAFK", 32)
 track(LP.Idled:Connect(function()
@@ -2113,6 +2116,350 @@ do
 	end
 	for _, p in ipairs(Players:GetPlayers()) do hookPlayerChat(p) end
 	track(Players.PlayerAdded:Connect(hookPlayerChat))
+end
+
+---------------------------------------------------------------------
+-- BAR FPS & MS (JARUM AKTIF, TANPA BATAS 140, TEPI RGB) + FLY ALL MAP
+---------------------------------------------------------------------
+do
+	local Stats = game:GetService("Stats")
+	local FLY_SPEED = 55
+
+	local hudWrap = N("Frame", {
+		Name = "VerxFpsHubBar",
+		Size = UDim2.fromOffset(256, 34),
+		Position = UDim2.new(0, 12, 0, 74),
+		BackgroundColor3 = Color3.fromRGB(10, 10, 12),
+		BackgroundTransparency = 0.08,
+		BorderSizePixel = 0,
+		Active = true,
+		ZIndex = 55,
+	}, gui)
+	corner(hudWrap, 8)
+	attachDrag(hudWrap, hudWrap)
+
+	local rgbStroke = N("UIStroke", {
+		Thickness = 1.5,
+		Color = Color3.fromRGB(255, 80, 80),
+		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+	}, hudWrap)
+	local rgbGrad = N("UIGradient", {
+		Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0.00, Color3.fromRGB(255, 65, 90)),
+			ColorSequenceKeypoint.new(0.25, Color3.fromRGB(255, 210, 60)),
+			ColorSequenceKeypoint.new(0.50, Color3.fromRGB(70, 235, 140)),
+			ColorSequenceKeypoint.new(0.75, Color3.fromRGB(75, 165, 255)),
+			ColorSequenceKeypoint.new(1.00, Color3.fromRGB(210, 85, 255)),
+		}),
+		Rotation = 0,
+	}, rgbStroke)
+
+	-- Bagian kiri: jarum analog aktif + VERX HUB + FPS kecil tanpa batas atas (>140)
+	local leftBox = N("Frame", {
+		Size = UDim2.new(0, 132, 1, -6),
+		Position = UDim2.fromOffset(4, 3),
+		BackgroundColor3 = Color3.fromRGB(20, 22, 28),
+		BackgroundTransparency = 0.15,
+		BorderSizePixel = 0,
+		ZIndex = 56,
+	}, hudWrap)
+	corner(leftBox, 6)
+
+	-- Dial jarum kecil di kiri
+	local dial = N("Frame", {
+		Size = UDim2.fromOffset(22, 22),
+		Position = UDim2.new(0, 4, 0.5, -11),
+		BackgroundColor3 = Color3.fromRGB(12, 14, 20),
+		BorderSizePixel = 0,
+		ZIndex = 57,
+	}, leftBox)
+	corner(dial, 99)
+	N("UIStroke", {
+		Thickness = 1.2,
+		Color = Color3.fromRGB(245, 155, 45),
+	}, dial)
+
+	-- Pivot jarum yang berputar halus sesuai FPS/kecepatan real-time
+	local needlePivot = N("Frame", {
+		Size = UDim2.fromOffset(2, 2),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.55),
+		BackgroundTransparency = 1,
+		Rotation = -110,
+		ZIndex = 58,
+	}, dial)
+	local needleArm = N("Frame", {
+		Size = UDim2.fromOffset(2, 8),
+		AnchorPoint = Vector2.new(0.5, 1),
+		Position = UDim2.fromScale(0.5, 0.5),
+		BackgroundColor3 = Color3.fromRGB(255, 110, 45),
+		BorderSizePixel = 0,
+		ZIndex = 58,
+	}, needlePivot)
+	corner(needleArm, 2)
+	local needleCap = N("Frame", {
+		Size = UDim2.fromOffset(4, 4),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.55),
+		BackgroundColor3 = Color3.fromRGB(245, 248, 255),
+		BorderSizePixel = 0,
+		ZIndex = 59,
+	}, dial)
+	corner(needleCap, 99)
+
+	N("TextLabel", {
+		Size = UDim2.new(0, 56, 1, 0),
+		Position = UDim2.fromOffset(30, 0),
+		BackgroundTransparency = 1,
+		Text = "VERX HUB",
+		Font = Enum.Font.GothamBold,
+		TextSize = 8,
+		TextColor3 = Color3.fromRGB(245, 248, 255),
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		ZIndex = 57,
+	}, leftBox)
+
+	local fpsLbl = N("TextLabel", {
+		Size = UDim2.new(0, 42, 1, 0),
+		Position = UDim2.new(1, -46, 0, 0),
+		BackgroundTransparency = 1,
+		Text = "60 FPS",
+		Font = Enum.Font.GothamBold,
+		TextSize = 8,
+		TextColor3 = Color3.fromRGB(110, 235, 155),
+		TextXAlignment = Enum.TextXAlignment.Right,
+		ZIndex = 57,
+	}, leftBox)
+
+	-- Bagian kanan (kotak hitam): kata-kata + bar ms
+	local rightBox = N("Frame", {
+		Size = UDim2.new(1, -142, 1, -6),
+		Position = UDim2.fromOffset(139, 3),
+		BackgroundColor3 = Color3.fromRGB(0, 0, 0),
+		BackgroundTransparency = 0.05,
+		BorderSizePixel = 0,
+		ZIndex = 56,
+	}, hudWrap)
+	corner(rightBox, 6)
+
+	N("TextLabel", {
+		Size = UDim2.new(1, -44, 0, 12),
+		Position = UDim2.fromOffset(6, 2),
+		BackgroundTransparency = 1,
+		Text = "GAS POL TERUS",
+		Font = Enum.Font.GothamBold,
+		TextSize = 8,
+		TextColor3 = Color3.fromRGB(235, 238, 245),
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		ZIndex = 57,
+	}, rightBox)
+
+	local msLbl = N("TextLabel", {
+		Size = UDim2.new(0, 38, 0, 12),
+		Position = UDim2.new(1, -42, 0, 2),
+		BackgroundTransparency = 1,
+		Text = "0 ms",
+		Font = Enum.Font.GothamBold,
+		TextSize = 8,
+		TextColor3 = Color3.fromRGB(145, 195, 255),
+		TextXAlignment = Enum.TextXAlignment.Right,
+		ZIndex = 57,
+	}, rightBox)
+
+	local msTrack = N("Frame", {
+		Size = UDim2.new(1, -12, 0, 4),
+		Position = UDim2.new(0, 6, 1, -8),
+		BackgroundColor3 = Color3.fromRGB(36, 38, 46),
+		BorderSizePixel = 0,
+		ZIndex = 57,
+	}, rightBox)
+	corner(msTrack, 3)
+
+	local msFill = N("Frame", {
+		Size = UDim2.fromScale(0.25, 1),
+		Position = UDim2.fromScale(0, 0),
+		BackgroundColor3 = Color3.fromRGB(92, 156, 255),
+		BorderSizePixel = 0,
+		ZIndex = 58,
+	}, msTrack)
+	corner(msFill, 3)
+
+	-- Logika Fly all-map tanpa visual tambahan
+	local function getFlyMoveVector(cam)
+		local hum = humOf(LP)
+		local moveDir = hum and hum.MoveDirection or Vector3.zero
+		if moveDir.Magnitude > 0.05 then
+			return moveDir.Unit
+		end
+		local dir = Vector3.zero
+		if cam then
+			local look = cam.CFrame.LookVector
+			local right = cam.CFrame.RightVector
+			if UIS:IsKeyDown(Enum.KeyCode.W) then dir += look end
+			if UIS:IsKeyDown(Enum.KeyCode.S) then dir -= look end
+			if UIS:IsKeyDown(Enum.KeyCode.D) then dir += right end
+			if UIS:IsKeyDown(Enum.KeyCode.A) then dir -= right end
+			if UIS:IsKeyDown(Enum.KeyCode.Space) then dir += Vector3.new(0, 1, 0) end
+			if UIS:IsKeyDown(Enum.KeyCode.LeftControl) or UIS:IsKeyDown(Enum.KeyCode.C) then dir -= Vector3.new(0, 1, 0) end
+		end
+		if dir.Magnitude > 0.001 then
+			return dir.Unit
+		end
+		return Vector3.zero
+	end
+
+	local frameAccum = 0
+	local framesCount = 0
+	local rgbHue = 0
+	local curNeedleAngle = -110
+	local targetNeedleAngle = -110
+
+	track(RunService.RenderStepped:Connect(function(dt)
+		if not Hub.Running then return end
+		dt = math.clamp(dt or 0.016, 0.0005, 1)
+
+		local cam = Workspace.CurrentCamera
+		local r = rootOf(LP)
+		local hum = humOf(LP)
+
+		if State.Fly and r then
+			local moveVec = getFlyMoveVector(cam)
+			if hum then
+				pcall(function()
+					hum.PlatformStand = false
+					if hum:GetState() == Enum.HumanoidStateType.Seated then
+						hum.Sit = false
+					end
+				end)
+			end
+			local vel = moveVec * FLY_SPEED
+			pcall(function()
+				r.AssemblyLinearVelocity = vel
+				r.AssemblyAngularVelocity = Vector3.zero
+			end)
+			if moveVec.Magnitude > 0 then
+				pcall(function()
+					r.CFrame = r.CFrame + (vel * dt)
+				end)
+			end
+		end
+
+		rgbHue = (rgbHue + dt * 0.35) % 1
+		rgbGrad.Rotation = (rgbGrad.Rotation + dt * 95) % 360
+		rgbStroke.Color = Color3.fromHSV(rgbHue, 0.85, 1)
+
+		framesCount += 1
+		frameAccum += dt
+		if frameAccum >= 0.25 then
+			local fps = math.max(1, math.floor((framesCount / frameAccum) + 0.5))
+			framesCount = 0
+			frameAccum = 0
+			fpsLbl.Text = tostring(fps) .. " FPS"
+			if fps >= 140 then
+				fpsLbl.TextColor3 = Color3.fromRGB(115, 245, 185)
+			elseif fps >= 60 then
+				fpsLbl.TextColor3 = Color3.fromRGB(120, 235, 155)
+			else
+				fpsLbl.TextColor3 = Color3.fromRGB(250, 195, 85)
+			end
+
+			-- Jarum berputar dari -110 deg (0 FPS) sampai +110 deg (240+ FPS) tanpa batas potong
+			local normFps = math.clamp(fps / 240, 0, 1)
+			targetNeedleAngle = -110 + (normFps * 220)
+
+			local pingMs = 0
+			pcall(function()
+				local netItem = Stats and Stats.Network and Stats.Network.ServerStatsItem and Stats.Network.ServerStatsItem["Data Ping"]
+				if netItem and netItem.GetValue then
+					pingMs = math.max(0, math.floor(netItem:GetValue() + 0.5))
+				end
+			end)
+			msLbl.Text = tostring(pingMs) .. " ms"
+			local ratio = math.clamp(pingMs / 250, 0.04, 1)
+			msFill.Size = UDim2.fromScale(ratio, 1)
+			if pingMs <= 80 then
+				msFill.BackgroundColor3 = Color3.fromRGB(88, 206, 134)
+			elseif pingMs <= 160 then
+				msFill.BackgroundColor3 = Color3.fromRGB(245, 184, 60)
+			else
+				msFill.BackgroundColor3 = Color3.fromRGB(235, 88, 80)
+			end
+		end
+
+		curNeedleAngle = curNeedleAngle + (targetNeedleAngle - curNeedleAngle) * math.min(1, dt * 14)
+		needlePivot.Rotation = curNeedleAngle
+	end))
+end
+
+---------------------------------------------------------------------
+-- TEKS BERJALAN (PERKENALAN VERX HUB + TEKS BEBAS BERULANG)
+---------------------------------------------------------------------
+do
+	local marqueeBanner = N("Frame", {
+		Name = "VerxRunningText",
+		Size = UDim2.fromOffset(276, 22),
+		Position = UDim2.new(0, 12, 0, 114),
+		BackgroundColor3 = Color3.fromRGB(10, 12, 18),
+		BackgroundTransparency = 0.14,
+		BorderSizePixel = 0,
+		ClipsDescendants = true,
+		Active = true,
+		ZIndex = 56,
+	}, gui)
+	corner(marqueeBanner, 6)
+	attachDrag(marqueeBanner, marqueeBanner)
+
+	local mStroke = N("UIStroke", {
+		Thickness = 1.2,
+		Color = Color3.fromRGB(92, 156, 255),
+		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+	}, marqueeBanner)
+
+	local mClip = N("Frame", {
+		Size = UDim2.new(1, -10, 1, 0),
+		Position = UDim2.fromOffset(5, 0),
+		BackgroundTransparency = 1,
+		ClipsDescendants = true,
+		ZIndex = 57,
+	}, marqueeBanner)
+
+	local runningPhrase = "   ★   Halo, ini VERX HUB — siap bantu pantau FPS, gerak cepat, dan fitur game kamu dengan rapi   ★   Tetap santai, main seru, dan gas terus tanpa drama   ★   "
+	local repeatedPhrase = string.rep(runningPhrase, 3)
+
+	local mLabel = N("TextLabel", {
+		Size = UDim2.new(0, 1400, 1, 0),
+		Position = UDim2.fromOffset(0, 0),
+		BackgroundTransparency = 1,
+		Text = repeatedPhrase,
+		Font = Enum.Font.GothamBold,
+		TextSize = 9,
+		TextColor3 = Color3.fromRGB(242, 246, 255),
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextYAlignment = Enum.TextYAlignment.Center,
+		ZIndex = 58,
+	}, mClip)
+
+	local scrollOffset = 0
+	local scrollSpeed = 42
+	local huePhase = 0
+
+	track(RunService.RenderStepped:Connect(function(dt)
+		if not Hub.Running then return end
+		dt = math.clamp(dt or 0.016, 0.0005, 1)
+
+		huePhase = (huePhase + dt * 0.28) % 1
+		mStroke.Color = Color3.fromHSV(huePhase, 0.75, 1)
+
+		local textBoundsX = mLabel.TextBounds.X
+		local cycleWidth = (textBoundsX > 60) and (textBoundsX / 3) or 420
+		scrollOffset += scrollSpeed * dt
+		if scrollOffset >= cycleWidth then
+			scrollOffset = scrollOffset % cycleWidth
+		end
+		mLabel.Position = UDim2.fromOffset(-scrollOffset, 0)
+	end))
 end
 
 function Hub.Unload()
