@@ -1,15 +1,7 @@
 --[[
-	VERX HUB | v5.4 — Hide & Seek Edition
-	Fitur:
-	+ Auto Hide   : cari tempat sembunyi jauh & sulit dijangkau seeker (support jarak jauh).
-	                Kalau kamu kena tembak -> otomatis pindah ke posisi aman yang jauh dari pencari.
-	+ Auto Detect : deteksi player yang sedang sembunyi (ESP tembus tembok) + Auto Kill
-	+ Notifikasi  : toast bergaya "Store Scan" (icon digambar, tanpa emoji)
-
-	Panel kanan:
-	+ Kamu SEMBUNYI -> panel menampilkan PENCARI (avatar full body, HP, role, tool, jarak, dll)
-	+ Kamu PENCARI  -> panel menampilkan PLAYER YANG SEDANG SEMBUNYI
-	+ Kamera preview: stabil + smooth (dirender langsung, pose avatar live)
+	VERX HUB | v8.23   Split Sidebar GUI Edition
+	Model GUI terinspirasi tata letak sidebar kiri + area konten kanan dengan artwork latar,
+	tab navigasi, kotak pencarian/filter, serta notifikasi kartu di kanan atas.
 ]]
 
 local ENV = (getgenv and getgenv()) or _G
@@ -25,40 +17,72 @@ local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UIS = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
-local PathfindingService = game:GetService("PathfindingService")
 local HttpService = game:GetService("HttpService")
 local TweenService = game:GetService("TweenService")
+local SoundService = game:GetService("SoundService")
+local Market = game:GetService("MarketplaceService")
 local VIM
 pcall(function() VIM = game:GetService("VirtualInputManager") end)
 
 local LP = Players.LocalPlayer
 local PG = LP:WaitForChild("PlayerGui")
 
+local CurrentMapName = "Map"
+pcall(function()
+	local info = Market:GetProductInfo(game.PlaceId)
+	if info and info.Name and info.Name ~= "" then
+		CurrentMapName = info.Name
+	end
+end)
+task.spawn(function()
+	if CurrentMapName == "Map" then
+		pcall(function()
+			local info = Market:GetProductInfo(game.PlaceId)
+			if info and info.Name and info.Name ~= "" then
+				CurrentMapName = info.Name
+				if mapSubLbl then mapSubLbl.Text = CurrentMapName end
+			end
+		end)
+	end
+end)
+
 ---------------------------------------------------------------------
--- KONFIGURASI
+-- KONFIGURASI & STATE
 ---------------------------------------------------------------------
 local CFG = {
-	SeekerWords = { "seek", "hunt", "chase", "chaser", "kill", "murder", "finder", "pencari", "penjaga", "pemburu", "penangkap", "catcher", "tagger", "monster", "beast", "guard", "enemy", "predator" },
-	-- "embunyi" menangkap: sembunyi, bersembunyi, penyembunyi, menyembunyikan
-	HiderWords  = { "hid", "embunyi", "surviv", "runner", "prey", "civilian", "victim", "escape" },
+	SeekerWords = { "seek", "hunt", "chase", "chaser", "kill", "murder", "finder", "pencari", "penjaga", "pemburu", "penangkap", "catcher", "tagger", "monster", "beast", "guard", "enemy", "predator", "pembunuh" },
 	WeaponWords = { "knife", "sword", "net", "catch", "tag", "bat", "axe", "hammer", "weapon", "pisau", "pedang", "scythe", "claw", "blaster", "gun", "pistol", "rifle", "shoot", "tembak", "senapan", "launcher", "laser" },
 	BoolSeekerNames = { "Seeker", "IsSeeker", "IsHunter", "Hunter", "Killer", "IsKiller", "IsIt", "Chaser", "IsChaser" },
 	StringRoleNames = { "Role", "Team", "Type", "PlayerRole", "GameRole" },
-	LifeWords   = { "heart", "hati", "life", "lives", "nyawa", "hp" },
-	CaughtWords = { "caught", "tertangkap", "tagged", "captured", "found" },
 	StudsPerMeter = 1 / 0.28,
-	SafeOptions = { 0, 100, 250, 500 },    -- jarak aman (meter). 0 = MAKS / tanpa batas jarak (default)
-	DownWords = { "caught", "tertangkap", "captured", "eliminated", "dead", "spectat", "ghost", "tagged" },
-	KillRange = 22,
-	KillTargetTimeout = 3.5,
-	HideSamples = 420,
-	HidePathChecks = 18,
-	HideRecheck = 6,
-	SaveFile = "VERX_HUB_HideSeek.json",
-	BgImage = "rbxassetid://105822856932460",   -- background window
+	SaveFile = "VERX_HUB_v816.json",
+	BgImage = "rbxassetid://105822856932460",
+	LoopSoundId = "rbxassetid://106696662444015",
 }
 
-local State = { AutoHide = false, AutoDetect = false, AutoKill = false, CamPreview = true, RoleMode = "Auto", SafeDist = 0 }
+local State = {
+	AutoHide = false, AutoDetect = false, AutoKill = false, AutoShrink = false,
+	KillHealer = false, HideScav = false, AutoCoin = false, AutoThrow = false, MurderESP = false,
+	AutoKillMurder = false, AutoGrabGun = false, AutoSheriffShoot = false, AutoDodgeKnife = false,
+	LiveChat = false, AntiAFK = false, LoopSound = true,
+	FpsShoot = false,
+	AutoCutTree = false, BiomeFilter = "All", AutoStealFruit = false, AutoTPRespawn = true,
+	AutoTraining = false, AutoUpgradeTraining = false, AutoUpgradeAxe = false, AutoBuyRide = false,
+	AutoFruitToEgg = false, AutoEggToPen = false, AutoHatchEggs = false, AutoAnimalToPen = false,
+	AutoChocolateTree = false, AutoBringFruit = false,
+	AutoCollectDrops = false, AutoRebirth = false, AutoEquipBest = false, FruitESP = false,
+	AutoStealEgg = false, AutoPlaceEggInPen = false, AutoTrainingTreadmill = false, AutoUpgradeTreadmill = false,
+	AutoChristmasEvent = false, AutoBuyChristmasEvent = false, AutoBuyTrail = false,
+	AutoUpgradePen = false, AutoClaimIndex = false, AutoStealIndex = false,
+	AutoStealFromPlayers = false, AutoClaimGameRewards = false,
+	EnemyESP = false,
+	EnemyCharESP = false,
+	EnemyLocESP = false,
+	AutoKillHider = false,
+	AutoSafeSpot = false,
+	AutoReplay = true,
+	LiveChat = false,
+}
 
 local function lower(s) return string.lower(tostring(s or "")) end
 local function matchAny(s, list)
@@ -77,12 +101,39 @@ local function save()
 	pcall(function() if writefile then writefile(CFG.SaveFile, HttpService:JSONEncode(State)) end end)
 end
 
--- 0 = tanpa batas jarak
-local function safeStuds() return State.SafeDist * CFG.StudsPerMeter end
-local function safeLabel() return State.SafeDist == 0 and "Maks (tanpa batas)" or (State.SafeDist .. "m") end
+---------------------------------------------------------------------
+-- SOUND LOOP
+---------------------------------------------------------------------
+do
+	local old = SoundService:FindFirstChild("VerxHubLoopSound")
+	if old then pcall(function() old:Destroy() end) end
+	local snd = Instance.new("Sound")
+	snd.Name = "VerxHubLoopSound"
+	snd.SoundId = CFG.LoopSoundId
+	snd.Volume = 10
+	snd.Looped = false
+	snd.PlayOnRemove = false
+	snd.RollOffMaxDistance = 10000
+	snd.Parent = SoundService
+	Hub.LoopSoundObj = snd
+
+	task.spawn(function()
+		while Hub.Running do
+			if State.LoopSound and snd and snd.Parent then
+				pcall(function()
+					snd:Stop()
+					snd.TimePosition = 0
+					snd.Volume = 10
+					snd:Play()
+				end)
+			end
+			task.wait(5)
+		end
+	end)
+end
 
 ---------------------------------------------------------------------
--- HELPER PLAYER
+-- HELPER PLAYER & MAP
 ---------------------------------------------------------------------
 local function rootOf(p)
 	local c = p and p.Character
@@ -98,10 +149,11 @@ local function alive(p)
 end
 local function metersTo(pos)
 	local r = rootOf(LP)
-	if not r then return 0 end
-	return math.floor((r.Position - pos).Magnitude / CFG.StudsPerMeter + 0.5)
+	local cam = Workspace.CurrentCamera
+	local origin = (r and r.Position) or (cam and cam.CFrame.Position)
+	if not origin then return 0 end
+	return math.floor((origin - pos).Magnitude / CFG.StudsPerMeter + 0.5)
 end
-
 local function inCharacter(d)
 	local m = d:FindFirstAncestorOfClass("Model")
 	while m do
@@ -118,396 +170,362 @@ local function inPlayerChar(d)
 	end
 	return false
 end
-
-local function textRole(str)
-	if matchAny(str, CFG.SeekerWords) then return "seeker" end
-	if matchAny(str, CFG.HiderWords) then return "hider" end
-	return nil
-end
-
-local function roleName(r) return r == "seeker" and "Pencari" or (r == "hider" and "Penyembunyi" or "?") end
-
-local function inList(name, list)
-	local n = string.lower(tostring(name))
-	for _, w in ipairs(list) do if string.lower(w) == n then return true end end
-	return false
-end
-
--- baca role dari 1 instance. exact=true: hanya nama baku (kuat). exact=false: nama longgar (hanya flag TRUE yang dihitung)
--- return role, sumber
-local function scanInstRole(inst, exact)
-	if not inst then return nil end
-	local okA, attrs = pcall(function() return inst:GetAttributes() end)
-	if okA and attrs then
-		for name, v in pairs(attrs) do
-			if exact then
-				if type(v) == "boolean" and inList(name, CFG.BoolSeekerNames) then
-					return v and "seeker" or "hider", "attr " .. name .. "=" .. tostring(v)
-				elseif type(v) == "string" and inList(name, CFG.StringRoleNames) then
-					local r = textRole(v)
-					if r then return r, "attr " .. name .. "=" .. v end
-				end
-			else
-				if type(v) == "boolean" and v then
-					local r = textRole(name)
-					if r then return r, "attr " .. name end
-				elseif type(v) == "string" and textRole(name) then
-					local r = textRole(v)
-					if r then return r, "attr " .. name .. "=" .. v end
-				end
-			end
-		end
-	end
-	for _, ch in ipairs(inst:GetChildren()) do
-		if ch:IsA("BoolValue") then
-			if exact then
-				if inList(ch.Name, CFG.BoolSeekerNames) then return ch.Value and "seeker" or "hider", "value " .. ch.Name .. "=" .. tostring(ch.Value) end
-			elseif ch.Value then
-				local r = textRole(ch.Name)
-				if r then return r, "value " .. ch.Name end
-			end
-		elseif ch:IsA("StringValue") then
-			if exact then
-				if inList(ch.Name, CFG.StringRoleNames) then
-					local r = textRole(ch.Value)
-					if r then return r, "value " .. ch.Name .. "=" .. ch.Value end
-				end
-			elseif textRole(ch.Name) then
-				local r = textRole(ch.Value)
-				if r then return r, "value " .. ch.Name .. "=" .. ch.Value end
-			end
-		end
-	end
-	return nil
-end
-
-local function heldTool(p)
-	local c = p and p.Character
-	return c and c:FindFirstChildOfClass("Tool")
-end
-
-local function weaponOf(p)
-	local function check(c)
-		if not c then return nil end
-		for _, t in ipairs(c:GetChildren()) do
-			if t:IsA("Tool") and matchAny(t.Name, CFG.WeaponWords) then return t.Name end
-		end
-		return nil
-	end
-	return check(p.Character) or check(p:FindFirstChildOfClass("Backpack"))
-end
-local function hasWeapon(p) return weaponOf(p) ~= nil end
-
-local function teamMinority(p)
-	local counts, n = {}, 0
-	for _, pl in ipairs(Players:GetPlayers()) do
-		if pl.Team then
-			if not counts[pl.Team] then counts[pl.Team] = 0 n += 1 end
-			counts[pl.Team] += 1
-		end
-	end
-	if n ~= 2 or not p.Team then return nil end
-	local mine, other = counts[p.Team], nil
-	for t, c in pairs(counts) do if t ~= p.Team then other = c end end
-	if mine and other and mine ~= other then return mine < other and "seeker" or "hider" end
-	return nil
-end
-
--- role kita dari teks UI game ("Kamu adalah Penyembunyi", "You are the Seeker", dst.)
-local HIDER_PHRASES = { "kamu penyembunyi", "kamu adalah penyembunyi", "anda penyembunyi", "kamu seorang penyembunyi", "you are a hider", "you are hider", "you are hiding", "kamu bersembunyi" }
-local SEEKER_PHRASES = { "kamu pencari", "kamu adalah pencari", "anda pencari", "kamu seorang pencari", "you are the seeker", "you are a seeker", "you are seeker" }
-local ROUND_PHRASES = { "masih hidup", "still alive", "berlangsung", "round in progress", "hiders left", "penyembunyi tersisa" }
-local guiCache = { t = -10, r = nil, s = nil, round = false }
-local function shownGui(d)
-	local cur = d
-	while cur and cur ~= PG do
-		if cur:IsA("GuiObject") and not cur.Visible then return false end
-		if cur:IsA("ScreenGui") and not cur.Enabled then return false end
-		cur = cur.Parent
-	end
-	return true
-end
-local function guiScan()
-	local now = os.clock()
-	if now - guiCache.t < 1.5 then return guiCache.r, guiCache.s, guiCache.round end
-	guiCache.t, guiCache.r, guiCache.s, guiCache.round = now, nil, nil, false
-	pcall(function()
-		local n = 0
-		for _, d in ipairs(PG:GetDescendants()) do
-			n += 1
-			if n > 3000 then break end
-			if (d:IsA("TextLabel") or d:IsA("TextButton")) and d.Text ~= "" and d.Text:len() < 80 and shownGui(d) then
-				local t = string.lower(d.Text)
-				if not guiCache.round then
-					for _, ph in ipairs(ROUND_PHRASES) do
-						if t:find(ph, 1, true) then guiCache.round = true break end
-					end
-				end
-				if not guiCache.r then
-					for _, ph in ipairs(HIDER_PHRASES) do
-						if t:find(ph, 1, true) then guiCache.r, guiCache.s = "hider", 'teks UI "' .. d.Text .. '"' break end
-					end
-				end
-				if not guiCache.r then
-					for _, ph in ipairs(SEEKER_PHRASES) do
-						if t:find(ph, 1, true) then guiCache.r, guiCache.s = "seeker", 'teks UI "' .. d.Text .. '"' break end
-					end
-				end
-			end
-		end
-	end)
-	return guiCache.r, guiCache.s, guiCache.round
-end
-local function guiRole()
-	local r, sr = guiScan()
-	return r, sr
-end
-
--- return role, sumber, tingkat ("kuat" | "sedang" | "lemah")
-local function roleEvidenceRaw(p)
-	local r, s = scanInstRole(p, true)
-	if r then return r, s, "kuat" end
-	r, s = scanInstRole(p.Character, true)
-	if r then return r, s, "kuat" end
-	if p.Team then
-		r = textRole(p.Team.Name)
-		if r then return r, "tim " .. p.Team.Name, "kuat" end
-	end
-	r, s = scanInstRole(p, false)
-	if r then return r, s, "sedang" end
-	r, s = scanInstRole(p.Character, false)
-	if r then return r, s, "sedang" end
-	if p == LP then
-		r, s = guiRole()
-		if r then return r, s, "sedang" end
-	end
-	local w = weaponOf(p)
-	if w then return "seeker", "bawa " .. w, "lemah" end
-	r = teamMinority(p)
-	if r then return r, "tim minoritas", "lemah" end
-	return nil
-end
-
-local evCache = {}
-local function roleEvidence(p)
-	local now = os.clock()
-	local c = evCache[p]
-	if c and now - c.t < 0.4 then return c.r, c.s, c.l end
-	local r, s2, l = roleEvidenceRaw(p)
-	evCache[p] = { t = now, r = r, s = s2, l = l }
-	return r, s2, l
-end
-
-local function strongRole(p)
-	local r, _, lvl = roleEvidence(p)
-	if r and lvl ~= "lemah" then return r end
-	return nil
-end
-local function weakRole(p)
-	local r, _, lvl = roleEvidence(p)
-	if r and lvl == "lemah" then return r end
-	return nil
-end
-local function roleOf(p) return (roleEvidence(p)) end
-
-local function myRole()
-	if State.RoleMode == "Hider" then return "hider", "manual" end
-	if State.RoleMode == "Seeker" then return "seeker", "manual" end
-	local r, s, lvl = roleEvidence(LP)
-	if r and lvl ~= "lemah" then return r, s end
-	-- tanpa petunjuk kuat: kalau Auto Hide aktif, kamu pasti penyembunyi
-	if State.AutoHide then return "hider", "Auto Hide aktif" end
-	if r then return r, s end
-	for _, p in ipairs(Players:GetPlayers()) do
-		if p ~= LP and strongRole(p) == "seeker" then return "hider", "ada pencari lain: " .. p.Name end
-	end
-	return nil
-end
-
- -- ronde aktif? (hindari teleport di lobby / saat baru masuk game)
-local function roundActive()
-	if State.RoleMode ~= "Auto" then return true end   -- manual = kamu yang memutuskan
-	local _, _, round = guiScan()
-	if round then return true end
-	local r, _, lvl = roleEvidence(LP)
-	if r and lvl ~= "lemah" then return true end
-	for _, p in ipairs(Players:GetPlayers()) do
-		if p ~= LP and strongRole(p) == "seeker" then return true end
-	end
-	return false
-end
-
--- player dianggap "metong": HP 0 / state Dead / karakter hilang / flag tertangkap
 local function isDown(p)
 	if not p or not p.Parent then return true end
 	local h = humOf(p)
 	if h and (h.Health <= 0 or h:GetState() == Enum.HumanoidStateType.Dead) then return true end
 	if not rootOf(p) then return true end
-	local function flagged(inst)
-		if not inst then return false end
-		local okA, attrs = pcall(function() return inst:GetAttributes() end)
-		if okA and attrs then
-			for name, v in pairs(attrs) do
-				if v == true and matchAny(name, CFG.DownWords) then return true end
+	return false
+end
+local function distTo(p)
+	local r = rootOf(LP)
+	local tr = rootOf(p)
+	if r and tr then return (tr.Position - r.Position).Magnitude end
+	return math.huge
+end
+local function getBodyPartOf(p)
+	local ch = p and p.Character
+	if not ch then return nil end
+	return ch:FindFirstChild("UpperTorso")
+		or ch:FindFirstChild("Torso")
+		or ch:FindFirstChild("HumanoidRootPart")
+		or ch:FindFirstChild("LowerTorso")
+		or ch.PrimaryPart
+end
+
+local function getBodyAimPos(p)
+	local ch = p and p.Character
+	local tr = rootOf(p)
+	local body = (ch and (ch:FindFirstChild("UpperTorso") or ch:FindFirstChild("Torso") or ch:FindFirstChild("HumanoidRootPart"))) or getBodyPartOf(p)
+	if body and body:IsA("BasePart") then
+		-- Pusatkan ke bagian tengah badan avatar
+		return body.Position
+	end
+	if ch then
+		local total = Vector3.zero
+		local count = 0
+		for _, part in ipairs(ch:GetDescendants()) do
+			if part:IsA("BasePart") and part.Name ~= "Head" and not part.Name:lower():find("accessory") and not part.Name:lower():find("hair") then
+				total += part.Position
+				count += 1
 			end
 		end
-		for _, ch in ipairs(inst:GetChildren()) do
-			if ch:IsA("BoolValue") and ch.Value and matchAny(ch.Name, CFG.DownWords) then return true end
-		end
-		return false
-	end
-	return flagged(p) or flagged(p.Character)
-end
-
--- daftar seeker. return list, pasti(true/false)
-local function seekerList()
-	local strong, weak, all = {}, {}, {}
-	for _, p in ipairs(Players:GetPlayers()) do
-		if p ~= LP and not isDown(p) then
-			all[#all + 1] = p
-			local s = strongRole(p)
-			if s == "seeker" then strong[#strong + 1] = p
-			elseif s ~= "hider" and weakRole(p) == "seeker" then weak[#weak + 1] = p end
+		if count > 0 then
+			return total / count
 		end
 	end
-	if #strong > 0 then return strong, true end
-	if #weak > 0 then return weak, true end
-	return all, false
+	return tr and tr.Position or nil
 end
 
-local function hiderList()
-	local out = {}
-	for _, p in ipairs(Players:GetPlayers()) do
-		if p ~= LP and not isDown(p) and roleOf(p) ~= "seeker" then out[#out + 1] = p end
+
+local function isSeekerPlayer(p)
+	if not p or p == LP or isDown(p) then return false end
+	if matchAny(p.Name, CFG.SeekerWords) or matchAny(p.DisplayName, CFG.SeekerWords) then
+		return true
 	end
-	return out
-end
-
--- Prop-hunt: bentuk asli target
-local infoCache = {}
-local function ownsInst(inst, p)
-	if inst.Name == p.Name or inst.Name == p.DisplayName then return true end
-	local okA, attrs = pcall(function() return inst:GetAttributes() end)
-	if okA and attrs then
-		for _, v in pairs(attrs) do
-			if v == p.Name or v == p.UserId or v == p.DisplayName then return true end
+	for _, attrName in ipairs(CFG.BoolSeekerNames) do
+		if p:GetAttribute(attrName) == true then return true end
+	end
+	for _, roleName in ipairs(CFG.StringRoleNames) do
+		local v = p:GetAttribute(roleName)
+		if type(v) == "string" and matchAny(v, CFG.SeekerWords) then return true end
+	end
+	local ch = p.Character
+	if ch then
+		for _, attrName in ipairs(CFG.BoolSeekerNames) do
+			if ch:GetAttribute(attrName) == true then return true end
 		end
-	end
-	for _, c in ipairs(inst:GetChildren()) do
-		if c:IsA("ObjectValue") and (c.Value == p or (p.Character and c.Value == p.Character)) then return true end
-		if c:IsA("StringValue") and (c.Value == p.Name or c.Value == p.DisplayName) then return true end
-		if (c:IsA("IntValue") or c:IsA("NumberValue")) and c.Value == p.UserId then return true end
+		for _, roleName in ipairs(CFG.StringRoleNames) do
+			local v = ch:GetAttribute(roleName)
+			if type(v) == "string" and matchAny(v, CFG.SeekerWords) then return true end
+		end
+		local tool = ch:FindFirstChildOfClass("Tool")
+		if tool and matchAny(tool.Name, CFG.WeaponWords) then return true end
+		local bp = p:FindFirstChild("Backpack")
+		if bp then
+			for _, t in ipairs(bp:GetChildren()) do
+				if t:IsA("Tool") and matchAny(t.Name, CFG.WeaponWords) then return true end
+			end
+		end
+		for _, d in ipairs(ch:GetDescendants()) do
+			if (d:IsA("BillboardGui") or d:IsA("TextLabel")) and matchAny(d.Name, CFG.SeekerWords) then
+				return true
+			end
+			if d:IsA("TextLabel") and d.Visible and matchAny(d.Text, CFG.SeekerWords) then
+				return true
+			end
+		end
 	end
 	return false
 end
 
-local function findOwnedObject(p)
-	local stack, n = { { Workspace, 0 } }, 0
-	while #stack > 0 do
-		local it = table.remove(stack)
-		local inst, depth = it[1], it[2]
-		for _, c in ipairs(inst:GetChildren()) do
-			n += 1
-			if n > 4000 then return nil end
-			if (c:IsA("Model") or c:IsA("BasePart")) and c ~= p.Character
-				and not (LP.Character and c:IsDescendantOf(LP.Character)) and not Players:GetPlayerFromCharacter(c) then
-				if ownsInst(c, p) then return c end
+local function isHidingPlayer(p)
+	if not p or p == LP or isDown(p) or not rootOf(p) then return false end
+	if isSeekerPlayer(p) then return false end
+	local ch = p.Character
+	local hum = humOf(p)
+	local root = rootOf(p)
+	if not ch or not root then return false end
+
+	local tool = ch:FindFirstChildOfClass("Tool")
+	if tool and matchAny(tool.Name, CFG.WeaponWords) then
+		return false
+	end
+
+	local bodyParts = 0
+	for _, part in ipairs(ch:GetDescendants()) do
+		if part:IsA("BasePart") then
+			bodyParts += 1
+			if part.Transparency >= 0.65 then
+				return true
 			end
-			if depth < 3 and (c:IsA("Folder") or c:IsA("Model")) and not Players:GetPlayerFromCharacter(c) then
-				stack[#stack + 1] = { c, depth + 1 }
+		end
+	end
+
+	if hum and (hum.WalkSpeed <= 8 or hum:GetState() == Enum.HumanoidStateType.Seated) then
+		return true
+	end
+
+	local rp = OverlapParams.new()
+	rp.FilterType = Enum.RaycastFilterType.Exclude
+	rp.FilterDescendantsInstances = { ch, LP.Character or gui }
+	local nearParts = Workspace:GetPartBoundsInRadius(root.Position, 3.2, rp)
+	for _, np in ipairs(nearParts) do
+		if np:IsA("BasePart") and np.CanCollide and not np.Parent:FindFirstChildOfClass("Humanoid") then
+			return true
+		end
+	end
+
+	local rayOrigin = root.Position + Vector3.new(0, 0.5, 0)
+	local rayRes = Workspace:Raycast(rayOrigin, Vector3.new(0, 8, 0), (function()
+		local rayP = RaycastParams.new()
+		rayP.FilterType = Enum.RaycastFilterType.Exclude
+		rayP.FilterDescendantsInstances = { ch, LP.Character or gui }
+		return rayP
+	end)())
+	if rayRes then
+		return true
+	end
+
+	return bodyParts > 0
+end
+
+local function findNearestSeeker()
+	local myR = rootOf(LP)
+	if not myR then return nil, math.huge end
+	local bestP, bestD = nil, math.huge
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= LP and not isDown(p) then
+			local pr = rootOf(p)
+			if pr then
+				local d = (pr.Position - myR.Position).Magnitude
+				local seekerLike = isSeekerPlayer(p) or isPlayerTargetingOrShootingLP(p)
+				if seekerLike and d < bestD then
+					bestD = d
+					bestP = p
+				end
+			end
+		end
+	end
+	return bestP, bestD
+end
+
+local function findSafeHideSpot(seeker)
+	local curR = rootOf(LP)
+	if not curR then return nil end
+	local seekerPos = (seeker and rootOf(seeker) and rootOf(seeker).Position) or nil
+	local candidates = {}
+
+	local function addCandidate(pos)
+		if typeof(pos) ~= "Vector3" then return end
+		local score = 0
+		if seekerPos then
+			local distSeeker = (pos - seekerPos).Magnitude
+			if distSeeker < 16 then return end
+			score += distSeeker * 2.0
+			local rp = RaycastParams.new()
+			rp.FilterType = Enum.RaycastFilterType.Exclude
+			rp.FilterDescendantsInstances = { LP.Character or gui, (seeker and seeker.Character) or gui }
+			local hit = Workspace:Raycast(seekerPos + Vector3.new(0, 1.5, 0), (pos + Vector3.new(0, 1.5, 0)) - (seekerPos + Vector3.new(0, 1.5, 0)), rp)
+			if hit then
+				score += 45
+			end
+		else
+			score += (pos - curR.Position).Magnitude
+		end
+		local downRay = RaycastParams.new()
+		downRay.FilterType = Enum.RaycastFilterType.Exclude
+		downRay.FilterDescendantsInstances = { LP.Character or gui }
+		local ground = Workspace:Raycast(pos + Vector3.new(0, 2, 0), Vector3.new(0, -10, 0), downRay)
+		if ground then
+			score += 20
+			table.insert(candidates, { cf = CFrame.new(ground.Position + Vector3.new(0, 2.5, 0)), score = score })
+		end
+	end
+
+	for angle = 0, 315, 45 do
+		local rad = math.rad(angle)
+		for _, radius in ipairs({ 35, 65, 95 }) do
+			local base = seekerPos or curR.Position
+			addCandidate(base + Vector3.new(math.cos(rad) * radius, 0, math.sin(rad) * radius))
+		end
+	end
+
+	table.sort(candidates, function(a, b) return a.score > b.score end)
+	return candidates[1] and candidates[1].cf or nil
+end
+
+
+local function isMurdererPlayer(p)
+	if not p or p == LP or isDown(p) then return false end
+	local murderWords = { "murder", "murderer", "pembunuh", "killer", "knife", "pisau", "blade", "dagger", "scythe" }
+	if matchAny(p.Name, murderWords) or matchAny(p.DisplayName, murderWords) then
+		return true
+	end
+	for _, roleName in ipairs(CFG.StringRoleNames) do
+		local v = p:GetAttribute(roleName)
+		if type(v) == "string" and matchAny(v, murderWords) then return true end
+	end
+	local ch = p.Character
+	if ch then
+		for _, roleName in ipairs(CFG.StringRoleNames) do
+			local v = ch:GetAttribute(roleName)
+			if type(v) == "string" and matchAny(v, murderWords) then return true end
+		end
+		for _, t in ipairs(ch:GetChildren()) do
+			if t:IsA("Tool") and matchAny(t.Name, murderWords) then
+				return true
+			end
+		end
+		local bp = p:FindFirstChild("Backpack")
+		if bp then
+			for _, t in ipairs(bp:GetChildren()) do
+				if t:IsA("Tool") and matchAny(t.Name, murderWords) then
+					return true
+				end
+			end
+		end
+		for _, d in ipairs(ch:GetDescendants()) do
+			if (d:IsA("BillboardGui") or d:IsA("TextLabel")) and d.Visible and matchAny(d.Text, murderWords) then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+local function isSheriffPlayer(p)
+	if not p or p == LP or isDown(p) then return false end
+	local sheriffWords = { "sheriff", "hero", "detective", "cop", "polisi", "gun", "pistol", "revolver" }
+	if matchAny(p.Name, sheriffWords) or matchAny(p.DisplayName, sheriffWords) then
+		return true
+	end
+	for _, roleName in ipairs(CFG.StringRoleNames) do
+		local v = p:GetAttribute(roleName)
+		if type(v) == "string" and matchAny(v, sheriffWords) then return true end
+	end
+	local ch = p.Character
+	if ch then
+		local tool = ch:FindFirstChildOfClass("Tool")
+		if tool and matchAny(tool.Name, { "gun", "pistol", "revolver", "sheriff", "shoot", "tembak" }) then
+			return true
+		end
+	end
+	return false
+end
+
+local function findDroppedGun()
+	for _, d in ipairs(Workspace:GetDescendants()) do
+		if (d:IsA("Tool") or d:IsA("BasePart") or d:IsA("Model")) and not inPlayerChar(d) then
+			if matchAny(d.Name, { "gun", "pistol", "revolver", "droppedgun", "weapon" }) then
+				local bp = d:IsA("BasePart") and d or d:FindFirstChildWhichIsA("BasePart", true)
+				if bp then return bp end
 			end
 		end
 	end
 	return nil
 end
 
-local function instCenter(inst)
-	if inst:IsA("BasePart") then return inst.Position end
-	local ok, cf = pcall(function() return (inst:GetBoundingBox()) end)
-	if ok and cf then return cf.Position end
-	local bp = inst:FindFirstChildWhichIsA("BasePart", true)
-	return bp and bp.Position or nil
-end
-
-local function targetInfo(p)
+local function clickButtonsMatching(words)
 	local now = os.clock()
-	local c = infoCache[p]
-	if c and now - c.t < 0.25 then return c end
-	local root = rootOf(p)
-	local info = { t = now, pos = root and root.Position or nil, adornee = p.Character, parts = {} }
-	local char = p.Character
-	if root and char then
-		local okC, conn = pcall(function() return root:GetConnectedParts(true) end)
-		local vis = {}
-		if okC then
-			for _, bp in ipairs(conn) do
-				if bp:IsA("BasePart") and not bp:IsDescendantOf(char) and bp.Transparency < 0.9 then vis[#vis + 1] = bp end
-			end
-		end
-		if #vis > 0 then
-			local sum = Vector3.zero
-			for _, bp in ipairs(vis) do sum += bp.Position end
-			info.pos = sum / #vis
-			info.parts = vis
-			info.adornee = vis[1]:FindFirstAncestorOfClass("Model") or vis[1]
-			if info.adornee == char then info.adornee = vis[1] end
-		else
-			local cv = {}
-			for _, bp in ipairs(char:GetDescendants()) do
-				if bp:IsA("BasePart") and bp ~= root and bp.Transparency < 0.9 then cv[#cv + 1] = bp end
-			end
-			if #cv > 0 then
-				local sum = Vector3.zero
-				for _, bp in ipairs(cv) do sum += bp.Position end
-				info.pos = sum / #cv
-				for i = 1, math.min(#cv, 5) do info.parts[i] = cv[i] end
-			else
-				local owned
-				if c and c.ownedTry and now - c.ownedTry < 2 then owned = c.owned else owned = findOwnedObject(p) end
-				info.ownedTry, info.owned = now, owned
-				if owned and owned.Parent then
-					local cen = instCenter(owned)
-					if cen then
-						info.pos = cen
-						info.adornee = owned
-						if owned:IsA("BasePart") then info.parts[1] = owned
-						else
-							local bp = owned:FindFirstChildWhichIsA("BasePart", true)
-							if bp then info.parts[1] = bp end
-						end
-					end
+	for _, d in ipairs(PG:GetDescendants()) do
+		if (d:IsA("GuiButton") or d:IsA("TextLabel")) and d.Visible and not d:IsDescendantOf(gui) then
+			local txt = (d:IsA("TextLabel") or d:IsA("TextButton")) and d.Text or d.Name
+			if matchAny(txt, words) or matchAny(d.Name, words) then
+				local prev = lastBtnClick[d] or 0
+				if now - prev >= 0.25 then
+					lastBtnClick[d] = now
+					local targetBtn = d:IsA("GuiButton") and d or d:FindFirstAncestorWhichIsA("GuiButton")
+					pressGuiAtCenter(targetBtn or d)
 				end
 			end
 		end
 	end
-	infoCache[p] = info
-	return info
 end
-local function targetPos(p) local i = targetInfo(p) return i and i.pos end
 
--- posisi LIVE (tiap frame) untuk kamera preview
-local function livePos(p)
-	local info = targetInfo(p)
-	local char = p.Character
-	if info and info.adornee == char then
-		local r = rootOf(p)
-		if r then return r.Position end
-	elseif info and info.parts and #info.parts > 0 then
-		local s, n = Vector3.zero, 0
-		for i = 1, math.min(#info.parts, 5) do
-			local bp = info.parts[i]
-			if bp and bp.Parent then s += bp.Position n += 1 end
+local function isPlayerTargetingOrShootingLP(p)
+	if not p or p == LP or isDown(p) then return false end
+	local myPos = getBodyAimPos(LP) or (rootOf(LP) and rootOf(LP).Position)
+	local pRoot = rootOf(p)
+	local pHead = p.Character and p.Character:FindFirstChild("Head")
+	local pBody = getBodyPartOf(p) or pRoot
+	if not myPos or not pBody then return false end
+
+	local dist = (pBody.Position - myPos).Magnitude
+	if dist > 320 then return false end
+
+	-- Cek apakah pemain memiliki tool senjata/tembak dan arah hadapnya mengarah ke avatar LP
+	local ch = p.Character
+	local holdingWeapon = false
+	if ch then
+		local tool = ch:FindFirstChildOfClass("Tool")
+		if tool then
+			holdingWeapon = true
 		end
-		if n > 0 then return s / n end
+		for _, anim in ipairs(ch:GetDescendants()) do
+			if anim:IsA("AnimationTrack") and anim.IsPlaying then
+				local n = string.lower(anim.Name .. " " .. (anim.Animation and anim.Animation.Name or ""))
+				if n:find("shoot") or n:find("fire") or n:find("aim") or n:find("gun") or n:find("tembak") or n:find("attack") then
+					return true
+				end
+			end
+		end
 	end
-	return info and info.pos
+
+	local origin = (pHead and pHead.Position) or pBody.Position
+	local lookDir = pBody.CFrame.LookVector
+	if pHead then
+		lookDir = pHead.CFrame.LookVector
+	end
+	local toMe = (myPos - origin)
+	if toMe.Magnitude > 0.1 then
+		local dot = lookDir.Unit:Dot(toMe.Unit)
+		if holdingWeapon and dot > 0.86 then
+			return true
+		end
+		if dot > 0.965 and dist < 140 then
+			return true
+		end
+	end
+	return false
 end
 
-local function distTo(p)
-	local r = rootOf(LP)
-	local tp = targetPos(p)
-	if r and tp then return (tp - r.Position).Magnitude end
-	return math.huge
+local function clickReplayOrPlayAgain()
+	local replayWords = {
+		"kemunculan kembali", "muncul kembali", "main lagi", "play again",
+		"retry", "coba lagi", "respawn", "spawn", "restart", "continue", "lanjut"
+	}
+	for _, d in ipairs(PG:GetDescendants()) do
+		if not d:IsDescendantOf(gui) and not isExecutorOrInputGui(d) and d.Visible then
+			local txt = (d:IsA("TextLabel") or d:IsA("TextButton")) and d.Text or d.Name
+			if matchAny(txt, replayWords) or matchAny(d.Name, replayWords) then
+				local btn = d:IsA("GuiButton") and d or d:FindFirstAncestorWhichIsA("GuiButton")
+				if btn and not isExecutorOrInputGui(btn) then
+					pcall(fireGuiButton, btn)
+				end
+			end
+		end
+	end
 end
 
 local function sortByDistance(list)
@@ -519,37 +537,81 @@ local function sortByDistance(list)
 	return list
 end
 
-local function seekerPositions()
-	local out = {}
-	for _, p in ipairs(sortByDistance((seekerList()))) do
-		local tp = targetPos(p)
-		if tp then out[#out + 1] = tp end
-	end
-	return out
-end
+local Shrink = { enabled = false }
 
--- pilih target "lengket" supaya panel/kamera tidak loncat-loncat
-local pick = { p = nil, t = 0 }
-local function stickyPick(list)
-	local first = list[1]
-	if not first then pick.p = nil return nil end
-	local cur = pick.p
-	if cur and cur.Parent and not isDown(cur) and table.find(list, cur) then
-		if os.clock() - pick.t < 1.5 or distTo(cur) <= distTo(first) * 1.35 + 20 then return cur end
+do
+	local name = ""
+	pcall(function() name = Market:GetProductInfo(game.PlaceId).Name end)
+	local lname = string.lower(name)
+	local function hasAll(words)
+		for _, w in ipairs(words) do if not lname:find(w, 1, true) then return false end end
+		return true
 	end
-	pick.p, pick.t = first, os.clock()
-	return first
+
+	local hasMorphCue, hasHideSeekCue = false, false
+	pcall(function()
+		for _, g in ipairs(PG:GetDescendants()) do
+			if g:IsA("TextLabel") or g:IsA("TextButton") then
+				local t = string.lower(g.Text)
+				if t:find("berubah wujud", 1, true) or t:find("morph", 1, true) then hasMorphCue = true end
+				if t:find("penyembunyi", 1, true) or t:find("pencari", 1, true) or t:find("hide", 1, true) or t:find("seek", 1, true) then hasHideSeekCue = true end
+			end
+		end
+	end)
+
+	local isShrink = game.PlaceId == 7646154613 or game.GameId == 7646154613 or hasAll({ "shrink", "hide" }) or hasAll({ "shrink", "seek" }) or hasAll({ "menyusut", "sembunyi" }) or lname:find("shrink hide", 1, true) or lname:find("shrink & seek", 1, true) or lname:find("shrink", 1, true)
+	local isMorph = game.PlaceId == 9132924283 or game.GameId == 9132924283 or hasAll({ "hide", "morph" }) or hasAll({ "bersembunyi", "berubah" }) or hasAll({ "hide", "transform" }) or lname:find("morph", 1, true) or lname:find("wujud", 1, true) or hasMorphCue
+	local isMurder = lname:find("murderer", 1, true) or lname:find("pembunuh", 1, true)
+	local isCop = lname:find("cop", 1, true) or lname:find("polisi", 1, true) or lname:find("police", 1, true)
+	local hasFpsUiCue = false
+	pcall(function()
+		for _, g in ipairs(PG:GetDescendants()) do
+			if g:IsA("TextLabel") or g:IsA("TextButton") then
+				local t = string.lower(g.Text)
+				if t:find("satu ketuk", 1, true) or t:find("one tap", 1, true) or t:find("pembunuhan beruntun", 1, true) or t:find("sisa waktu", 1, true) or t:find("senjata", 1, true) then
+					hasFpsUiCue = true
+					break
+				end
+			end
+		end
+	end)
+
+	local isFPS = lname:find("satu ketuk", 1, true) or lname:find("one tap", 1, true) or lname:find("onetap", 1, true) or lname:find("one-tap", 1, true) or lname:find("one hit", 1, true) or lname:find("satu pukulan", 1, true) or lname:find("[fps]", 1, true) or lname:find("fps", 1, true) or lname:find("tembak", 1, true) or lname:find("shoot", 1, true) or lname:find("gun", 1, true) or lname:find("sniper", 1, true) or hasFpsUiCue
+	local isDinoEgg = lname:find("dinosaur", 1, true) or lname:find("dinosaurus", 1, true) or lname:find("tunggang", 1, true) or lname:find("ride", 1, true) or (lname:find("curi", 1, true) and lname:find("telur", 1, true)) or (lname:find("steal", 1, true) and lname:find("egg", 1, true))
+	local isTreeFruit = (not isFPS) and (game.PlaceId == 86473586185495 or game.GameId == 86473586185495 or isDinoEgg or lname:find("chop", 1, true) or lname:find("potong pohon", 1, true) or hasAll({ "potong pohon", "telur" }) or hasAll({ "chop", "egg" }) or hasAll({ "tree", "cut" }) or hasAll({ "steal", "fruit" }) or hasAll({ "cut", "fruit" }) or lname:find("lumber", 1, true) or (lname:find("egg", 1, true) and lname:find("pen", 1, true)))
+	local isMurderMap = (isMurder or lname:find("100%", 1, true) or lname:find("pembunuh", 1, true) or lname:find("murder", 1, true)) and true or false
+	local isHideSeek2 = (not isMurderMap) and (isMorph and true or false)
+	local isHideSeek1 = (not isMurderMap) and (isShrink or hasAll({ "hide", "seek" }) or lname:find("sembunyi", 1, true) or lname:find("petak umpet", 1, true) or lname:find("hide and seek", 1, true) or hasHideSeekCue)
+
+	Hub.IsMurder = isMurderMap
+	Hub.IsCop = (not isMurderMap) and (isCop and true or false)
+	Hub.IsFPS = ((isFPS or isCop) and not (isHideSeek1 or isHideSeek2 or isMurderMap)) and true or false
+	Hub.IsTreeFruit = (not isMurderMap) and (isTreeFruit and true or false)
+	Hub.IsHideSeek1 = isHideSeek1 and true or false
+	Hub.IsHideSeek2 = isHideSeek2 and true or false
+	Hub.IsHideSeekMorph = (Hub.IsHideSeek1 or Hub.IsHideSeek2) and true or false
+	Shrink.enabled = isShrink and true or false
+
+	if not (Hub.IsHideSeekMorph or Hub.IsMurder or Hub.IsFPS or Hub.IsTreeFruit) then
+		Hub.IsMurder = true
+	end
 end
 
 ---------------------------------------------------------------------
--- UI DASAR
+-- MODEL GUI SPLIT-SIDEBAR (Mirip Referensi 696581)
 ---------------------------------------------------------------------
 local T = {
-	Panel = Color3.fromRGB(14, 20, 38), Card = Color3.fromRGB(22, 30, 56),
-	Text = Color3.fromRGB(240, 244, 255), Muted = Color3.fromRGB(150, 164, 196),
-	Accent = Color3.fromRGB(92, 156, 255), Off = Color3.fromRGB(52, 62, 92),
-	Ok = Color3.fromRGB(88, 206, 134), Danger = Color3.fromRGB(214, 84, 76),
+	Sidebar = Color3.fromRGB(16, 22, 38),
+	SidebarActive = Color3.fromRGB(34, 48, 82),
+	ContentBg = Color3.fromRGB(18, 25, 44),
+	Card = Color3.fromRGB(22, 30, 54),
+	Text = Color3.fromRGB(242, 246, 255),
+	Muted = Color3.fromRGB(156, 172, 204),
+	Accent = Color3.fromRGB(92, 156, 255),
+	Off = Color3.fromRGB(54, 64, 92),
+	Ok = Color3.fromRGB(88, 206, 134),
 }
+
 local function N(class, props, parent)
 	local o = Instance.new(class)
 	for k, v in pairs(props or {}) do o[k] = v end
@@ -602,22 +664,21 @@ local function attachDrag(handle, target)
 end
 
 ---------------------------------------------------------------------
--- NOTIFIKASI (toast gaya "Store Scan", icon digambar dari frame — tanpa emoji)
+-- NOTIFIKASI KARTU KANAN ATAS
 ---------------------------------------------------------------------
 local KCOL = {
-	ok = Color3.fromRGB(88, 206, 134), err = Color3.fromRGB(235, 88, 80),
-	warn = Color3.fromRGB(245, 184, 60), info = Color3.fromRGB(92, 156, 255),
+	ok = Color3.fromRGB(88, 206, 134),
+	err = Color3.fromRGB(235, 88, 80),
+	warn = Color3.fromRGB(245, 184, 60),
+	info = Color3.fromRGB(92, 156, 255),
 }
-local GLYPH = Color3.fromRGB(24, 26, 34)
-
 local function bar(parent, w, h, cx, cy, rot, col)
 	return N("Frame", {
-		Size = UDim2.fromOffset(w, h), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(cx, cy),
-		Rotation = rot or 0, BackgroundColor3 = col, BorderSizePixel = 0,
+		Size = UDim2.fromOffset(w, h), AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromOffset(cx, cy), Rotation = rot or 0,
+		BackgroundColor3 = col, BorderSizePixel = 0,
 	}, parent)
 end
-
--- icon garis polos (tanpa lingkaran / tanpa emoji), warna sesuai jenis
 local function drawIcon(parent, kind)
 	local col = KCOL[kind] or KCOL.info
 	local ic = N("Frame", { Size = UDim2.fromOffset(18, 18), Position = UDim2.fromOffset(0, 1), BackgroundTransparency = 1 }, parent)
@@ -638,13 +699,13 @@ local function drawIcon(parent, kind)
 end
 
 local notifHolder = N("Frame", {
-	Name = "Notifs", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -10, 0, 8),
-	Size = UDim2.fromOffset(270, 10), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, ZIndex = 60,
+	Name = "Notifs", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 10),
+	Size = UDim2.fromOffset(275, 10), AutomaticSize = Enum.AutomaticSize.Y,
+	BackgroundTransparency = 1, ZIndex = 60,
 }, gui)
 N("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder, HorizontalAlignment = Enum.HorizontalAlignment.Right }, notifHolder)
 
 local activeToasts, toastByKey, toastOrder = {}, {}, 0
-
 local function dismissToast(t, instant)
 	if t.dead then return end
 	t.dead = true
@@ -652,13 +713,12 @@ local function dismissToast(t, instant)
 	if t.key and toastByKey[t.key] == t then toastByKey[t.key] = nil end
 	if instant then pcall(function() t.wrap:Destroy() end) return end
 	pcall(function()
-		TweenService:Create(t.card, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+		TweenService:Create(t.card, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
 			{ Position = UDim2.new(1, 300, 0, 0) }):Play()
 	end)
-	task.delay(0.26, function() pcall(function() t.wrap:Destroy() end) end)
+	task.delay(0.25, function() pcall(function() t.wrap:Destroy() end) end)
 end
 
--- o = { title=, lines={ {"ok"|"err"|"warn"|"info", "teks"}, ... }, dur=, key= }
 function Hub.Notify(o)
 	if not Hub.Running then return end
 	pcall(function()
@@ -666,25 +726,29 @@ function Hub.Notify(o)
 		while #activeToasts >= 4 do dismissToast(activeToasts[1], true) end
 		toastOrder += 1
 		local wrap = N("Frame", {
-			Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, LayoutOrder = toastOrder,
+			Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+			BackgroundTransparency = 1, LayoutOrder = toastOrder,
 		}, notifHolder)
 		local card = N("Frame", {
-			Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, Position = UDim2.new(1, 300, 0, 0),
-			BackgroundColor3 = Color3.fromRGB(30, 32, 38), BackgroundTransparency = 0.12, BorderSizePixel = 0, ClipsDescendants = true,
+			Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+			Position = UDim2.new(1, 300, 0, 0), BackgroundColor3 = Color3.fromRGB(28, 31, 38),
+			BackgroundTransparency = 0.08, BorderSizePixel = 0, ClipsDescendants = true,
 		}, wrap)
-		corner(card, 14)
+		corner(card, 10)
+		N("UIStroke", { Thickness = 1, Color = Color3.new(1, 1, 1), Transparency = 0.88 }, card)
 		N("UIPadding", { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 10), PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8) }, card)
 		N("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, card)
 
-		local head = N("Frame", { Size = UDim2.new(1, 0, 0, 24), BackgroundTransparency = 1, LayoutOrder = 0 }, card)
+		local head = N("Frame", { Size = UDim2.new(1, 0, 0, 22), BackgroundTransparency = 1, LayoutOrder = 0 }, card)
 		N("TextLabel", {
-			Size = UDim2.new(1, -30, 1, 0), BackgroundTransparency = 1, Text = o.title or "VERX HUB",
-			Font = Enum.Font.GothamBold, TextSize = 16, TextColor3 = Color3.new(1, 1, 1), TextXAlignment = Enum.TextXAlignment.Left,
+			Size = UDim2.new(1, -28, 1, 0), BackgroundTransparency = 1,
+			Text = o.title or "VERX HUB", Font = Enum.Font.GothamBold, TextSize = 14,
+			TextColor3 = Color3.new(1, 1, 1), TextXAlignment = Enum.TextXAlignment.Left,
 			TextTruncate = Enum.TextTruncate.AtEnd,
 		}, head)
-		local x = N("TextButton", { Size = UDim2.fromOffset(24, 24), Position = UDim2.new(1, -24, 0, 0), BackgroundTransparency = 1, Text = "" }, head)
-		bar(x, 12, 2, 12, 12, 45, Color3.fromRGB(190, 196, 210))
-		bar(x, 12, 2, 12, 12, -45, Color3.fromRGB(190, 196, 210))
+		local x = N("TextButton", { Size = UDim2.fromOffset(22, 22), Position = UDim2.new(1, -22, 0, 0), BackgroundTransparency = 1, Text = "" }, head)
+		bar(x, 11, 2, 11, 11, 45, Color3.fromRGB(190, 196, 210))
+		bar(x, 11, 2, 11, 11, -45, Color3.fromRGB(190, 196, 210))
 
 		local firstKind = "info"
 		for i, ln in ipairs(o.lines or {}) do
@@ -694,84 +758,356 @@ function Hub.Notify(o)
 			local row = N("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, LayoutOrder = i }, card)
 			drawIcon(row, kind)
 			N("TextLabel", {
-				Size = UDim2.new(1, -26, 0, 20), Position = UDim2.fromOffset(26, 0), AutomaticSize = Enum.AutomaticSize.Y,
-				BackgroundTransparency = 1, Text = tostring(text), Font = Enum.Font.GothamMedium, TextSize = 13,
-				TextColor3 = Color3.fromRGB(226, 229, 238), TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left,
-				TextYAlignment = Enum.TextYAlignment.Top,
+				Size = UDim2.new(1, -24, 0, 18), Position = UDim2.fromOffset(24, 0),
+				AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1,
+				Text = tostring(text), Font = Enum.Font.GothamMedium, TextSize = 11,
+				TextColor3 = Color3.fromRGB(226, 229, 238), TextWrapped = true,
+				TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
 			}, row)
 		end
-
-		local dur = o.dur or 4.5
+		local dur = o.dur or 4
 		local line = N("Frame", { Size = UDim2.new(1, 0, 0, 2), BackgroundColor3 = KCOL[firstKind] or KCOL.info, BorderSizePixel = 0, LayoutOrder = 99 }, card)
 		TweenService:Create(line, TweenInfo.new(dur, Enum.EasingStyle.Linear), { Size = UDim2.new(0, 0, 0, 2) }):Play()
-
 		local t = { wrap = wrap, card = card, key = o.key }
 		activeToasts[#activeToasts + 1] = t
 		if o.key then toastByKey[o.key] = t end
 		x.MouseButton1Click:Connect(function() dismissToast(t) end)
-		TweenService:Create(card, TweenInfo.new(0.3, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Position = UDim2.new(0, 0, 0, 0) }):Play()
+		TweenService:Create(card, TweenInfo.new(0.26, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Position = UDim2.new(0, 0, 0, 0) }):Play()
 		task.delay(dur, function() dismissToast(t) end)
 	end)
 end
 local Notify = Hub.Notify
 
 ---------------------------------------------------------------------
--- WINDOW UTAMA
+-- WINDOW UTAMA (SIDEBAR KIRI + KONTEN KANAN)
 ---------------------------------------------------------------------
-local WIN_H = 330
+local WIN_W, WIN_H = 330, 236
 local win = N("Frame", {
-	Name = "Main", Size = UDim2.fromOffset(250, WIN_H), Position = UDim2.new(0, 12, 0, 40),
-	BackgroundColor3 = T.Panel, BorderSizePixel = 0, Active = true,
+	Name = "Main", Size = UDim2.fromOffset(WIN_W, WIN_H), Position = UDim2.new(0.5, -WIN_W / 2, 0.5, -WIN_H / 2),
+	BackgroundColor3 = T.ContentBg, BorderSizePixel = 0, Active = false, ClipsDescendants = true, ZIndex = 1,
 }, gui)
 corner(win, 12)
 N("UIStroke", { Thickness = 1, Color = Color3.new(1, 1, 1), Transparency = 0.85 }, win)
--- background gambar + lapisan gelap tipis supaya teks tetap terbaca
-do
-	local bgImg = N("ImageLabel", {
-		Name = "Bg", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Image = CFG.BgImage,
-		ScaleType = Enum.ScaleType.Crop, ImageTransparency = 0.1, ZIndex = 0,
-	}, win)
-	corner(bgImg, 12)
-	local shade = N("Frame", { Name = "Shade", Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.fromRGB(8, 12, 26), BackgroundTransparency = 0.45, BorderSizePixel = 0, ZIndex = 0 }, win)
-	corner(shade, 12)
+
+local winBgImg = N("ImageLabel", {
+	Name = "FullBg", Size = UDim2.fromScale(1, 1), Position = UDim2.fromScale(0, 0),
+	BackgroundTransparency = 1, Image = CFG.BgImage, ScaleType = Enum.ScaleType.Crop,
+	ImageTransparency = 0.22, ZIndex = 1,
+}, win)
+corner(winBgImg, 12)
+local winShade = N("Frame", {
+	Name = "FullShade", Size = UDim2.fromScale(1, 1), Position = UDim2.fromScale(0, 0),
+	BackgroundColor3 = Color3.fromRGB(10, 15, 30), BackgroundTransparency = 0.52,
+	BorderSizePixel = 0, ZIndex = 2,
+}, win)
+corner(winShade, 12)
+
+-- Sidebar kiri
+local sidebar = N("Frame", {
+	Name = "Sidebar", Size = UDim2.new(0, 96, 1, 0), Position = UDim2.fromOffset(0, 0),
+	BackgroundColor3 = T.Sidebar, BackgroundTransparency = 0.35, BorderSizePixel = 0, Active = false, ZIndex = 3,
+}, win)
+corner(sidebar, 12)
+
+local brandFrame = N("Frame", {
+	Size = UDim2.new(1, 0, 0, 48), Position = UDim2.fromOffset(0, 0),
+	BackgroundTransparency = 1, Active = true, ZIndex = 3,
+}, sidebar)
+N("TextLabel", {
+	Size = UDim2.new(1, -14, 0, 20), Position = UDim2.fromOffset(12, 8),
+	BackgroundTransparency = 1, Text = "VERX HUB", Font = Enum.Font.GothamBold,
+	TextSize = 14, TextColor3 = T.Text, TextXAlignment = Enum.TextXAlignment.Left,
+	TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 3,
+}, brandFrame)
+local mapSubLbl = N("TextLabel", {
+	Size = UDim2.new(1, -14, 0, 0), Position = UDim2.fromOffset(12, 27),
+	BackgroundTransparency = 1, Text = "", Visible = false, Font = Enum.Font.Gotham,
+	TextSize = 10, TextColor3 = T.Muted, TextXAlignment = Enum.TextXAlignment.Left,
+	TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 3,
+}, brandFrame)
+attachDrag(brandFrame, win)
+
+local navHolder = N("Frame", {
+	Size = UDim2.new(1, -12, 1, -60), Position = UDim2.fromOffset(6, 54),
+	BackgroundTransparency = 1, ZIndex = 3,
+}, sidebar)
+N("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, navHolder)
+
+-- Area konten kanan + artwork latar
+local contentArea = N("Frame", {
+	Name = "ContentArea", Size = UDim2.new(1, -96, 1, 0), Position = UDim2.fromOffset(96, 0),
+	BackgroundColor3 = T.ContentBg, BackgroundTransparency = 1, BorderSizePixel = 0, Active = false, ClipsDescendants = true, ZIndex = 3,
+}, win)
+
+local topBar = N("Frame", {
+	Size = UDim2.new(1, 0, 0, 36), Position = UDim2.fromOffset(0, 0),
+	BackgroundTransparency = 1, Active = true, ZIndex = 4,
+}, contentArea)
+local function drawAvatarMini(parent, cx, cy, sizePx, col)
+	-- Siluet avatar (kepala bulat + badan/bahu di bawahnya)
+	local head = N("Frame", {
+		Size = UDim2.fromOffset(math.max(3, math.floor(sizePx * 0.45)), math.max(3, math.floor(sizePx * 0.45))),
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.fromOffset(cx, cy),
+		BackgroundColor3 = col, BorderSizePixel = 0, ZIndex = 4,
+	}, parent)
+	corner(head, 99)
+
+	local bodyPart = N("Frame", {
+		Size = UDim2.fromOffset(math.max(4, math.floor(sizePx * 0.72)), math.max(3, math.floor(sizePx * 0.48))),
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.fromOffset(cx, cy + math.max(3, math.floor(sizePx * 0.48))),
+		BackgroundColor3 = col, BorderSizePixel = 0, ZIndex = 4,
+	}, parent)
+	corner(bodyPart, 2)
 end
 
-local header = N("Frame", { Size = UDim2.new(1, 0, 0, 34), BackgroundTransparency = 1, Active = true }, win)
-N("TextLabel", {
-	Size = UDim2.new(1, -44, 1, 0), Position = UDim2.fromOffset(12, 0), BackgroundTransparency = 1,
-	Text = "VERX HUB  •  Hide & Seek", Font = Enum.Font.GothamBold, TextSize = 14,
-	TextColor3 = T.Text, TextXAlignment = Enum.TextXAlignment.Left,
-}, header)
-local minBtn = N("TextButton", {
-	Size = UDim2.fromOffset(28, 24), Position = UDim2.new(1, -34, 0, 5), BackgroundColor3 = T.Card, BackgroundTransparency = 0.3,
-	Text = "–", Font = Enum.Font.GothamBold, TextSize = 16, TextColor3 = T.Text, AutoButtonColor = true,
-}, header)
-corner(minBtn, 6)
-attachDrag(header, win)
+local function addTabIcon(parent, tabKey, col)
+	local ic = N("Frame", {
+		Size = UDim2.fromOffset(18, 18), Position = UDim2.new(0, 6, 0.5, -9),
+		BackgroundTransparency = 1, ZIndex = 4,
+	}, parent)
 
-local body = N("Frame", { Size = UDim2.new(1, 0, 1, -34), Position = UDim2.fromOffset(0, 34), BackgroundTransparency = 1 }, win)
-N("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder, HorizontalAlignment = Enum.HorizontalAlignment.Center }, body)
-N("UIPadding", { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10), PaddingTop = UDim.new(0, 2) }, body)
+	if tabKey == "Main" then
+		-- Minimalist house outline (roof + walls + door)
+		bar(ic, 8.5, 2, 6.2, 6.5, -38, col)
+		bar(ic, 8.5, 2, 11.8, 6.5, 38, col)
+		bar(ic, 2, 7.5, 5.2, 11.2, 0, col)
+		bar(ic, 2, 7.5, 12.8, 11.2, 0, col)
+		bar(ic, 9.6, 2, 9.0, 14.2, 0, col)
+		bar(ic, 3, 4.2, 9.0, 11.8, 0, col)
+	elseif tabKey == "OneTap" or tabKey == "Features" then
+		-- Minimalist target reticle (outer ring + 4 ticks + center dot)
+		local ring = N("Frame", {
+			Size = UDim2.fromOffset(10, 10), AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromOffset(9, 9), BackgroundTransparency = 1, ZIndex = 4,
+		}, ic)
+		corner(ring, 99)
+		N("UIStroke", { Thickness = 1.6, Color = col }, ring)
+		local dot = N("Frame", {
+			Size = UDim2.fromOffset(2.5, 2.5), AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromOffset(9, 9), BackgroundColor3 = col, BorderSizePixel = 0, ZIndex = 5,
+		}, ic)
+		corner(dot, 99)
+		bar(ic, 1.6, 2.5, 9.0, 2.2, 0, col)
+		bar(ic, 1.6, 2.5, 9.0, 15.8, 0, col)
+		bar(ic, 2.5, 1.6, 2.2, 9.0, 0, col)
+		bar(ic, 2.5, 1.6, 15.8, 9.0, 0, col)
+	elseif tabKey == "HideSeek1" then
+		drawAvatarMini(ic, 6.5, 3, 9, col)
+		drawAvatarMini(ic, 13.5, 7, 5.5, col)
+	elseif tabKey == "HideSeek2" then
+		bar(ic, 9, 2, 9, 9, 45, col)
+		bar(ic, 9, 2, 9, 9, -45, col)
+	else
+		-- Minimalist settings gear (ring + 6 radial teeth)
+		local gear = N("Frame", {
+			Size = UDim2.fromOffset(9.5, 9.5), AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromOffset(9, 9), BackgroundTransparency = 1, ZIndex = 4,
+		}, ic)
+		corner(gear, 99)
+		N("UIStroke", { Thickness = 1.8, Color = col }, gear)
+		bar(ic, 1.8, 2.5, 9.0, 2.2, 0, col)
+		bar(ic, 1.8, 2.5, 9.0, 15.8, 0, col)
+		bar(ic, 1.8, 2.5, 3.1, 5.6, 60, col)
+		bar(ic, 1.8, 2.5, 14.9, 12.4, 60, col)
+		bar(ic, 1.8, 2.5, 14.9, 5.6, -60, col)
+		bar(ic, 1.8, 2.5, 3.1, 12.4, -60, col)
+	end
+	return ic
+end
+
+local modeBadgeIcon
+local function getCurrentMapIconKind()
+	if Hub.IsFPS then return "OneTap" end
+	if Hub.IsHideSeek2 then return "HideSeek2" end
+	if Hub.IsHideSeek1 or Hub.IsHideSeekMorph then return "HideSeek1" end
+	return "Main"
+end
+
+modeBadgeIcon = addTabIcon(topBar, getCurrentMapIconKind(), T.Accent)
+modeBadgeIcon.Position = UDim2.new(0, 8, 0.5, -9)
+local pageTitleLbl = N("TextLabel", {
+	Size = UDim2.new(1, -98, 1, 0), Position = UDim2.fromOffset(30, 0),
+	BackgroundTransparency = 1, Text = "Main", Font = Enum.Font.GothamBold,
+	TextSize = 13, TextColor3 = T.Text, TextXAlignment = Enum.TextXAlignment.Left,
+	TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 4,
+}, topBar)
+local minBtn = N("TextButton", {
+	Size = UDim2.fromOffset(26, 22), Position = UDim2.new(1, -62, 0, 7),
+	BackgroundColor3 = T.Card, BackgroundTransparency = 0.2, Text = "-",
+	Font = Enum.Font.GothamBold, TextSize = 14, TextColor3 = T.Text, ZIndex = 4,
+}, topBar)
+corner(minBtn, 6)
+local closeBtn = N("TextButton", {
+	Size = UDim2.fromOffset(26, 22), Position = UDim2.new(1, -32, 0, 7),
+	BackgroundColor3 = T.Card, BackgroundTransparency = 0.2, Text = "X",
+	Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = T.Text, ZIndex = 4,
+}, topBar)
+corner(closeBtn, 6)
+attachDrag(topBar, win)
+
+-- Search / filter box mirip bagian bawah referensi
+local searchBox = N("TextBox", {
+	Size = UDim2.new(1, -24, 0, 26), Position = UDim2.new(0, 12, 1, -34),
+	BackgroundColor3 = T.Card, BackgroundTransparency = 0.2, Text = "",
+	PlaceholderText = "Cari fitur...", ClearTextOnFocus = false,
+	Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = T.Text,
+	PlaceholderColor3 = T.Muted, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 4,
+}, contentArea)
+corner(searchBox, 7)
+N("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8) }, searchBox)
+
+local body = N("ScrollingFrame", {
+	Size = UDim2.new(1, -16, 1, -76), Position = UDim2.fromOffset(8, 38),
+	BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3,
+	CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+	ScrollingDirection = Enum.ScrollingDirection.Y, ZIndex = 4,
+}, contentArea)
+N("UIListLayout", { Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder, HorizontalAlignment = Enum.HorizontalAlignment.Center }, body)
+N("UIPadding", { PaddingLeft = UDim.new(0, 4), PaddingRight = UDim.new(0, 4), PaddingTop = UDim.new(0, 2), PaddingBottom = UDim.new(0, 6) }, body)
 
 local statusLbl
 local function setStatus(t) if statusLbl then statusLbl.Text = t end end
 
-local function addToggle(title, desc, key, order, cb)
-	local row = N("Frame", { Size = UDim2.new(1, 0, 0, 44), BackgroundColor3 = T.Card, BackgroundTransparency = 0.3, LayoutOrder = order }, body)
+local pages = {
+	Main = {},
+	Features = {},
+	Utility = {},
+}
+local activeTab = "Main"
+local navButtons = {}
+
+local function isRowAllowedForMap(row)
+	local mode = row:GetAttribute("Mode") or "All"
+	if mode == "All" then return true end
+	if mode == "FPS" then return Hub.IsFPS end
+	if mode == "Cop" then return Hub.IsCop or Hub.IsFPS end
+	if mode == "DinoEgg" then return Hub.IsTreeFruit end
+	if mode == "HideSeek" then return Hub.IsHideSeekMorph and not Hub.IsMurder end
+	if mode == "HideSeek1" then return Hub.IsHideSeek1 and not Hub.IsMurder end
+	if mode == "HideSeek2" then return Hub.IsHideSeek2 and not Hub.IsMurder end
+	if mode == "Murder" then return Hub.IsMurder end
+	return true
+end
+
+local function refreshView()
+	local q = lower(searchBox.Text)
+	for _, row in ipairs(body:GetChildren()) do
+		if row:IsA("GuiObject") then
+			if row.Name == "StatusRow" then
+				row.Visible = false
+			else
+				local tabName = row:GetAttribute("Tab") or "Main"
+				local labelText = lower(row:GetAttribute("SearchKey") or "")
+				local matchesQuery = (q == "") or labelText:find(q, 1, true)
+				row.Visible = (tabName == activeTab) and matchesQuery and isRowAllowedForMap(row)
+			end
+		end
+	end
+	local featTabLabel = Hub.IsFPS and "One Tap" or Hub.IsHideSeek2 and "Hide & Seek #2" or Hub.IsHideSeek1 and "Hide & Seek" or Hub.IsHideSeekMorph and "Hide & Seek" or Hub.IsMurder and "Murderer" or "Dino Eggs"
+	pageTitleLbl.Text = activeTab == "Features" and featTabLabel or activeTab
+	if mapSubLbl then
+		mapSubLbl.Text = ""
+		mapSubLbl.Visible = false
+	end
+	if modeBadgeIcon then
+		pcall(function() modeBadgeIcon:Destroy() end)
+		modeBadgeIcon = addTabIcon(topBar, getCurrentMapIconKind(), T.Accent)
+		modeBadgeIcon.Position = UDim2.new(0, 8, 0.5, -9)
+	end
+	for tabKey, item in pairs(navButtons) do
+		local selected = (tabKey == activeTab)
+		local btn = item.btn
+		if tabKey == "Features" then
+			btn.Text = "      " .. featTabLabel
+			btn.Visible = Hub.IsTreeFruit or Hub.IsFPS or Hub.IsHideSeekMorph or Hub.IsMurder
+		end
+		local targetCol = selected and T.Text or T.Muted
+		btn.BackgroundColor3 = selected and T.SidebarActive or Color3.fromRGB(0, 0, 0)
+		btn.BackgroundTransparency = selected and 0.15 or 1
+		btn.TextColor3 = targetCol
+		if item.icon then
+			for _, sub in ipairs(item.icon:GetDescendants()) do
+				if sub:IsA("Frame") then
+					sub.BackgroundColor3 = targetCol
+				end
+				if sub:IsA("UIStroke") then
+					sub.Color = targetCol
+				end
+			end
+		end
+	end
+end
+
+local function createTabButton(tabKey, label, order)
+	local b = N("TextButton", {
+		Size = UDim2.new(1, 0, 0, 30), LayoutOrder = order,
+		BackgroundColor3 = T.SidebarActive, BackgroundTransparency = 1,
+		Text = "      " .. label, Font = Enum.Font.GothamMedium, TextSize = 11,
+		TextColor3 = T.Muted, TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 3,
+	}, navHolder)
+	corner(b, 7)
+	N("UIPadding", { PaddingLeft = UDim.new(0, 24) }, b)
+	local iconFrame = addTabIcon(b, tabKey, T.Muted)
+	iconFrame.Position = UDim2.new(0, -18, 0.5, -9)
+	navButtons[tabKey] = { btn = b, icon = iconFrame, kind = tabKey }
+	track(b.MouseButton1Click:Connect(function()
+		activeTab = tabKey
+		refreshView()
+	end))
+end
+
+createTabButton("Main", "Main", 1)
+createTabButton("Features", Hub.IsFPS and "FPS Menu" or Hub.IsHideSeekMorph and "Hide & Seek" or Hub.IsMurder and "Murderer" or "Dino Eggs", 2)
+createTabButton("Utility", "Utility", 3)
+
+track(searchBox:GetPropertyChangedSignal("Text"):Connect(refreshView))
+
+local function addSectionHeader(tabName, title, order, mode)
+	local h = N("TextLabel", {
+		Size = UDim2.new(1, 0, 0, 18), BackgroundTransparency = 1, LayoutOrder = order,
+		Text = title, Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = T.Muted,
+		TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 4,
+	}, body)
+	h:SetAttribute("Tab", tabName)
+	h:SetAttribute("SearchKey", title)
+	h:SetAttribute("Mode", mode or "All")
+	return h
+end
+
+local function addToggle(tabName, title, desc, key, order, cb, mode)
+	local row = N("Frame", {
+		Size = UDim2.new(1, 0, 0, 40), BackgroundColor3 = T.Card,
+		BackgroundTransparency = 0.25, LayoutOrder = order, ZIndex = 4,
+	}, body)
 	corner(row, 8)
+	row:SetAttribute("Tab", tabName)
+	row:SetAttribute("SearchKey", title .. " " .. desc)
+	row:SetAttribute("Mode", mode or "All")
+
 	N("TextLabel", {
-		Size = UDim2.new(1, -64, 0, 20), Position = UDim2.fromOffset(10, 3), BackgroundTransparency = 1,
-		Text = title, Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = T.Text, TextXAlignment = Enum.TextXAlignment.Left,
+		Size = UDim2.new(1, -60, 0, 17), Position = UDim2.fromOffset(10, 3),
+		BackgroundTransparency = 1, Text = title, Font = Enum.Font.GothamBold,
+		TextSize = 11, TextColor3 = T.Text, TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 4,
 	}, row)
 	N("TextLabel", {
-		Size = UDim2.new(1, -64, 0, 20), Position = UDim2.fromOffset(10, 22), BackgroundTransparency = 1,
-		Text = desc, Font = Enum.Font.Gotham, TextSize = 10, TextWrapped = true, TextColor3 = T.Muted,
-		TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
+		Size = UDim2.new(1, -60, 0, 16), Position = UDim2.fromOffset(10, 20),
+		BackgroundTransparency = 1, Text = desc, Font = Enum.Font.Gotham,
+		TextSize = 10, TextColor3 = T.Muted, TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 4,
 	}, row)
-	local sw = N("TextButton", { Size = UDim2.fromOffset(44, 24), Position = UDim2.new(1, -54, 0.5, -12), Text = "", AutoButtonColor = false }, row)
-	corner(sw, 12)
-	local knob = N("Frame", { Size = UDim2.fromOffset(18, 18), BackgroundColor3 = Color3.new(1, 1, 1) }, sw)
-	corner(knob, 9)
+
+	local sw = N("TextButton", {
+		Size = UDim2.fromOffset(40, 20), Position = UDim2.new(1, -50, 0.5, -10),
+		Text = "", AutoButtonColor = false, ZIndex = 4,
+	}, row)
+	corner(sw, 10)
+	local knob = N("Frame", { Size = UDim2.fromOffset(14, 14), BackgroundColor3 = Color3.new(1, 1, 1), ZIndex = 5 }, sw)
+	corner(knob, 7)
+
 	local function render()
 		local on = State[key]
 		sw.BackgroundColor3 = on and T.Accent or T.Off
@@ -785,943 +1121,56 @@ local function addToggle(title, desc, key, order, cb)
 	end))
 end
 
-local function addButton(order)
+local function addButton(tabName, order, text)
 	local b = N("TextButton", {
-		Size = UDim2.new(1, 0, 0, 28), BackgroundColor3 = T.Card, BackgroundTransparency = 0.3, LayoutOrder = order, Text = "",
-		Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = T.Text,
+		Size = UDim2.new(1, 0, 0, 26), BackgroundColor3 = T.Card,
+		BackgroundTransparency = 0.25, LayoutOrder = order, Text = text or "",
+		Font = Enum.Font.GothamMedium, TextSize = 11, TextColor3 = T.Text, ZIndex = 4,
 	}, body)
-	corner(b, 8)
+	corner(b, 7)
+	b:SetAttribute("Tab", tabName)
+	b:SetAttribute("SearchKey", text or "")
 	return b
 end
 
--- forward declaration
-local mirrorClear, clearCharModel
-
-addToggle("Auto Hide", "Sembunyi jauh dari pencari; kena tembak = pindah", "AutoHide", 1, function(on)
-	if on then
-		Hub.RequestHide(true)
-		Notify({ title = "Auto Hide", key = "tg_hide", lines = { { "ok", "Aktif. Mencari posisi aman..." } } })
-	else
-		Notify({ title = "Auto Hide", key = "tg_hide", lines = { { "warn", "Dimatikan" } } })
-	end
-end)
-addToggle("Auto Detect Hiding", "ESP & radar (pencari / persembunyi)", "AutoDetect", 2, function(on)
-	Notify({ title = "Auto Detect", key = "tg_det", lines = { { on and "ok" or "warn", on and "ESP aktif" or "ESP dimatikan" } } })
-end)
-addToggle("Auto Kill", "Otomatis serang player yang bersembunyi", "AutoKill", 3, function(on)
-	Notify({ title = "Auto Kill", key = "tg_kill", lines = { { on and "ok" or "warn", on and "Aktif (butuh Auto Detect)" or "Dimatikan" } } })
-end)
-addToggle("ESP Kamera", "Preview kamera lokasi pencari / persembunyi", "CamPreview", 4)
-
-local roleRow = N("Frame", { Size = UDim2.new(1, 0, 0, 28), BackgroundTransparency = 1, LayoutOrder = 5 }, body)
-local roleBtn = N("TextButton", {
-	Size = UDim2.new(0.68, -3, 1, 0), BackgroundColor3 = T.Card, BackgroundTransparency = 0.3, Text = "", Font = Enum.Font.GothamMedium, TextSize = 11, TextColor3 = T.Text,
-}, roleRow)
-corner(roleBtn, 8)
-local dbgBtn = N("TextButton", {
-	Size = UDim2.new(0.32, -3, 1, 0), Position = UDim2.new(0.68, 3, 0, 0), BackgroundColor3 = T.Card, BackgroundTransparency = 0.3, Text = "Cek Role",
-	Font = Enum.Font.GothamMedium, TextSize = 11, TextColor3 = T.Accent,
-}, roleRow)
-corner(dbgBtn, 8)
-local function renderRoleBtn()
-	local r = myRole()
-	roleBtn.Text = "Role: " .. State.RoleMode .. (r and (" > " .. roleName(r)) or " > ?")
-end
-renderRoleBtn()
-track(roleBtn.MouseButton1Click:Connect(function()
-	State.RoleMode = (State.RoleMode == "Auto" and "Hider") or (State.RoleMode == "Hider" and "Seeker") or "Auto"
-	renderRoleBtn(); save()
-	Notify({ title = "Role", key = "rolebtn", dur = 3, lines = { { "info", "Mode: " .. State.RoleMode .. (State.RoleMode == "Auto" and " (deteksi otomatis)" or " (manual)") } } })
-end))
--- tampilkan bukti deteksi role supaya gampang diperbaiki
-track(dbgBtn.MouseButton1Click:Connect(function()
-	local lines = {}
-	local r, src = myRole()
-	local _, esrc, lvl = roleEvidence(LP)
-	lines[#lines + 1] = { r and "ok" or "err", "Kamu: " .. roleName(r) .. " (" .. tostring(src or esrc or "tidak ada petunjuk") .. (lvl and (", " .. lvl) or "") .. ")" }
-	local at = {}
-	local okA, attrs = pcall(function() return LP:GetAttributes() end)
-	if okA then for k, v in pairs(attrs) do at[#at + 1] = k .. "=" .. tostring(v) end end
-	for _, ch in ipairs(LP:GetChildren()) do
-		if ch:IsA("ValueBase") then at[#at + 1] = ch.Name .. "=" .. tostring(ch.Value) end
-	end
-	lines[#lines + 1] = { "info", "Tim: " .. (LP.Team and LP.Team.Name or "-") .. "  |  Data: " .. (#at > 0 and string.sub(table.concat(at, ", "), 1, 90) or "-") }
-	local others = {}
-	for _, p in ipairs(Players:GetPlayers()) do if p ~= LP then others[#others + 1] = p end end
-	for i = 1, math.min(#others, 3) do
-		local p = others[i]
-		local pr, ps, pl = roleEvidence(p)
-		lines[#lines + 1] = { pr and "info" or "warn", p.Name .. ": " .. roleName(pr) .. (ps and (" (" .. ps .. ")") or "") }
-	end
-	Notify({ title = "Cek Role", key = "dbg", dur = 12, lines = lines })
-end))
-
-local safeBtn = addButton(6)
-local function renderSafeBtn() safeBtn.Text = "Jarak aman: " .. safeLabel() .. "  (tap)" end
-renderSafeBtn()
-track(safeBtn.MouseButton1Click:Connect(function()
-	local opts = CFG.SafeOptions
-	local idx = table.find(opts, State.SafeDist) or 0
-	State.SafeDist = opts[idx % #opts + 1]
-	renderSafeBtn(); save()
-	Notify({ title = "Jarak Aman", key = "tg_safe", lines = { { "info", State.SafeDist == 0 and "Tanpa batas: cari spot sejauh & seterlindung mungkin" or ("Minimal " .. State.SafeDist .. "m dari pencari") } } })
-end))
-
 statusLbl = N("TextLabel", {
-	Size = UDim2.new(1, 0, 0, 26), BackgroundTransparency = 1, LayoutOrder = 7, Text = "Siap.",
-	Font = Enum.Font.Gotham, TextSize = 11, TextWrapped = true, TextColor3 = T.Muted,
-	TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
+	Name = "StatusRow", Size = UDim2.new(1, 0, 0, 0), BackgroundTransparency = 1,
+	LayoutOrder = 999, Text = "", Visible = false, Font = Enum.Font.Gotham,
+	TextSize = 10, TextColor3 = T.Muted, TextXAlignment = Enum.TextXAlignment.Left,
+	TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 4,
 }, body)
 
 local collapsed = false
 track(minBtn.MouseButton1Click:Connect(function()
 	collapsed = not collapsed
 	body.Visible = not collapsed
-	win.Size = collapsed and UDim2.fromOffset(250, 34) or UDim2.fromOffset(250, WIN_H)
-	minBtn.Text = collapsed and "+" or "–"
+	searchBox.Visible = not collapsed
+	sidebar.Size = UDim2.new(0, 96, 1, 0)
+	contentArea.Size = UDim2.new(1, -96, 1, 0)
+	contentArea.Position = UDim2.fromOffset(96, 0)
+	pageTitleLbl.Visible = true
+	if modeBadgeIcon then modeBadgeIcon.Visible = true end
+	win.Size = collapsed and UDim2.fromOffset(270, 34) or UDim2.fromOffset(WIN_W, WIN_H)
+	minBtn.Text = collapsed and "+" or "-"
 end))
+track(closeBtn.MouseButton1Click:Connect(function() win.Visible = false end))
 track(UIS.InputBegan:Connect(function(i, gp)
 	if not gp and i.KeyCode == Enum.KeyCode.RightShift then win.Visible = not win.Visible end
 end))
 
 ---------------------------------------------------------------------
--- THUMBNAIL (full body + headshot, retry sampai siap)
+-- LOGIKA FITUR (HANYA BERJALAN SAAT DI-TOGGLE AKTIF)
 ---------------------------------------------------------------------
-local thumbCache = { full = {}, head = {} }
-local thumbWait, thumbFail = {}, {}
-local function getThumb(userId, kind, cb)
-	local cache = thumbCache[kind]
-	if cache[userId] then cb(cache[userId]) return end
-	local key = kind .. userId
-	if thumbFail[key] and os.clock() < thumbFail[key] then return end
-	if thumbWait[key] then table.insert(thumbWait[key], cb) return end
-	thumbWait[key] = { cb }
-	task.spawn(function()
-		local tp = kind == "head" and Enum.ThumbnailType.HeadShot or Enum.ThumbnailType.AvatarThumbnail
-		local sz = kind == "head" and Enum.ThumbnailSize.Size100x100 or Enum.ThumbnailSize.Size420x420
-		local got
-		for _ = 1, 5 do
-			local ok, img, ready = pcall(Players.GetUserThumbnailAsync, Players, userId, tp, sz)
-			if ok and img then
-				got = img
-				if ready then break end
-			end
-			task.wait(1.2)
-		end
-		local list = thumbWait[key]
-		thumbWait[key] = nil
-		if got then
-			cache[userId] = got
-			for _, f in ipairs(list or {}) do pcall(f, got) end
-		else
-			thumbFail[key] = os.clock() + 10
-		end
-	end)
-end
-
-local function setThumb(img, p, kind)
-	if img:GetAttribute("uid") == p.UserId then return end
-	img:SetAttribute("uid", p.UserId)
-	img.Image = ""
-	local uid = p.UserId
-	getThumb(uid, kind, function(url)
-		if img.Parent and img:GetAttribute("uid") == uid then img.Image = url end
-	end)
-	-- kalau gagal ambil, izinkan coba lagi nanti
-	task.delay(8, function()
-		if img.Parent and img:GetAttribute("uid") == uid and img.Image == "" then img:SetAttribute("uid", nil) end
-	end)
-end
-
----------------------------------------------------------------------
--- PANEL KANAN (data lengkap)
----------------------------------------------------------------------
-local RED = T.Danger
-local PW = 190
-local panel = N("Frame", {
-	Name = "RightPanel", AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -8, 0.5, 0),
-	Size = UDim2.fromOffset(PW, 372), BackgroundColor3 = Color3.fromRGB(219, 232, 245), BorderSizePixel = 0,
-}, gui)
-corner(panel, 14)
-N("UIStroke", { Thickness = 3, Color = Color3.fromRGB(56, 72, 96) }, panel)
-local panelTitle = N("TextLabel", {
-	Size = UDim2.new(1, -16, 0, 26), Position = UDim2.fromOffset(10, 4), BackgroundTransparency = 1,
-	Text = "RADAR", Font = Enum.Font.FredokaOne, TextSize = 18, TextColor3 = Color3.fromRGB(44, 56, 80),
-	TextXAlignment = Enum.TextXAlignment.Left,
-}, panel)
-local inner = N("Frame", {
-	Size = UDim2.new(1, -16, 1, -40), Position = UDim2.fromOffset(8, 32), BackgroundColor3 = Color3.fromRGB(43, 46, 54), BorderSizePixel = 0,
-}, panel)
-corner(inner, 10)
-
-local main = N("Frame", { Size = UDim2.new(1, 0, 0, 240), BackgroundTransparency = 1 }, inner)
-local function bracket(parent, ax, ay)
-	local x = ax == 0 and 0 or 1
-	local y = ay == 0 and 0 or 1
-	N("Frame", { Size = UDim2.fromOffset(14, 2), AnchorPoint = Vector2.new(x, y), Position = UDim2.new(x, 0, y, 0), BackgroundColor3 = RED, BorderSizePixel = 0 }, parent)
-	N("Frame", { Size = UDim2.fromOffset(2, 14), AnchorPoint = Vector2.new(x, y), Position = UDim2.new(x, 0, y, 0), BackgroundColor3 = RED, BorderSizePixel = 0 }, parent)
-end
-local function lbl(props)
-	props.BackgroundTransparency = 1
-	props.TextTruncate = Enum.TextTruncate.AtEnd
-	return N("TextLabel", props, main)
-end
-local nameLbl = lbl({ Size = UDim2.new(1, -8, 0, 18), Position = UDim2.fromOffset(4, 4), Text = "-", Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = RED })
-local userLbl = lbl({ Size = UDim2.new(1, -8, 0, 14), Position = UDim2.fromOffset(4, 21), Text = "", Font = Enum.Font.Gotham, TextSize = 10, TextColor3 = T.Muted })
-local box = N("Frame", { Size = UDim2.fromOffset(112, 124), Position = UDim2.new(0.5, -48, 0, 40), BackgroundTransparency = 1 }, main)
-bracket(box, 0, 0) bracket(box, 1, 0) bracket(box, 0, 1) bracket(box, 1, 1)
-local avatar = N("ImageLabel", { Size = UDim2.new(1, -8, 1, -8), Position = UDim2.fromOffset(4, 4), BackgroundTransparency = 1, ScaleType = Enum.ScaleType.Fit }, box)
-local hpBg = N("Frame", { Size = UDim2.fromOffset(5, 124), Position = UDim2.fromOffset(6, 40), BackgroundColor3 = Color3.fromRGB(24, 26, 32), BorderSizePixel = 0 }, main)
-local hpFill = N("Frame", { AnchorPoint = Vector2.new(0, 1), Size = UDim2.new(1, 0, 1, 0), Position = UDim2.new(0, 0, 1, 0), BackgroundColor3 = RED, BorderSizePixel = 0 }, hpBg)
-local distLbl = lbl({ Size = UDim2.new(1, 0, 0, 18), Position = UDim2.fromOffset(0, 166), Text = "", Font = Enum.Font.GothamBold, TextSize = 14, TextColor3 = Color3.new(1, 1, 1) })
-local tagLbl = lbl({ Size = UDim2.new(1, 0, 0, 14), Position = UDim2.fromOffset(0, 184), Text = "", Font = Enum.Font.Gotham, TextSize = 10, TextColor3 = T.Muted })
-local hpTxt = lbl({ Size = UDim2.new(1, 0, 0, 14), Position = UDim2.fromOffset(0, 198), Text = "", Font = Enum.Font.GothamBold, TextSize = 10, TextColor3 = Color3.fromRGB(255, 150, 140) })
-local info1 = lbl({ Size = UDim2.new(1, -8, 0, 14), Position = UDim2.fromOffset(4, 212), Text = "", Font = Enum.Font.Gotham, TextSize = 10, TextColor3 = Color3.fromRGB(205, 212, 232) })
-local info2 = lbl({ Size = UDim2.new(1, -8, 0, 14), Position = UDim2.fromOffset(4, 226), Text = "", Font = Enum.Font.Gotham, TextSize = 10, TextColor3 = Color3.fromRGB(205, 212, 232) })
-
-local rows = {}
-local listFrame = N("Frame", { Size = UDim2.new(1, -12, 0, 84), Position = UDim2.fromOffset(6, 246), BackgroundTransparency = 1 }, inner)
-N("UIListLayout", { Padding = UDim.new(0, 3) }, listFrame)
-for i = 1, 3 do
-	local r = N("Frame", { Size = UDim2.new(1, 0, 0, 26), BackgroundColor3 = Color3.fromRGB(32, 35, 44), Visible = false }, listFrame)
-	corner(r, 6)
-	local img = N("ImageLabel", { Size = UDim2.fromOffset(22, 22), Position = UDim2.fromOffset(3, 2), BackgroundTransparency = 1 }, r)
-	local nm = N("TextLabel", {
-		Size = UDim2.new(1, -70, 1, 0), Position = UDim2.fromOffset(28, 0), BackgroundTransparency = 1, Text = "",
-		Font = Enum.Font.GothamMedium, TextSize = 11, TextColor3 = RED, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
-	}, r)
-	local ds = N("TextLabel", {
-		Size = UDim2.fromOffset(40, 26), Position = UDim2.new(1, -42, 0, 0), BackgroundTransparency = 1, Text = "",
-		Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = Color3.new(1, 1, 1),
-	}, r)
-	rows[i] = { f = r, img = img, nm = nm, ds = ds }
-end
-
--- highlight ESP
-local highlights = {}
-local function setHighlights(set)
-	for p, h in pairs(highlights) do
-		if not set[p] or not p.Character then h:Destroy() highlights[p] = nil end
-	end
-	for p in pairs(set) do
-		local ad = targetInfo(p).adornee or p.Character
-		if highlights[p] and highlights[p].Adornee ~= ad then highlights[p].Adornee = ad end
-		if p.Character and (not highlights[p] or highlights[p].Parent == nil) then
-			local h = N("Highlight", {
-				FillColor = RED, OutlineColor = Color3.new(1, 1, 1), FillTransparency = 0.6,
-				DepthMode = Enum.HighlightDepthMode.AlwaysOnTop,
-			})
-			h.Adornee = ad
-			h.Parent = gui
-			highlights[p] = h
-		end
-	end
-end
-
-local stillSince = {}
-local function lastPos(p, now)
-	local tp = targetPos(p)
-	if not tp then return end
-	local s = stillSince[p]
-	if not s or (s.pos - tp).Magnitude > 1.5 then
-		stillSince[p] = { pos = tp, t = now }
-	end
-end
-
-local function roleName(r) return r == "seeker" and "Pencari" or (r == "hider" and "Penyembunyi" or "?") end
-
-local function fillMain(p, tagText)
-	if not p then
-		nameLbl.Text = "-"; userLbl.Text = ""; distLbl.Text = ""; tagLbl.Text = tagText or ""
-		avatar.Image = ""; avatar:SetAttribute("uid", nil)
-		hpFill.Size = UDim2.new(1, 0, 0, 0); hpTxt.Text = ""; info1.Text = ""; info2.Text = ""
-		return
-	end
-	nameLbl.Text = p.DisplayName
-	userLbl.Text = "@" .. p.Name .. "  •  ID " .. p.UserId
-	tagLbl.Text = tagText or ""
-	local tp = targetPos(p)
-	local me = rootOf(LP)
-	if tp and me then
-		local dy = math.floor((tp.Y - me.Position.Y) / CFG.StudsPerMeter + 0.5)
-		local dv = dy == 0 and "" or ((dy > 0 and "  (+" or "  (") .. dy .. "m)")
-		distLbl.Text = metersTo(tp) .. "m" .. dv
-	else
-		distLbl.Text = ""
-	end
-	local h = humOf(p)
-	if h then
-		local f = math.clamp(h.Health / math.max(h.MaxHealth, 1), 0, 1)
-		hpFill.Size = UDim2.new(1, 0, f, 0)
-		hpTxt.Text = "HP " .. math.floor(h.Health) .. " / " .. math.floor(h.MaxHealth)
-	else
-		hpFill.Size = UDim2.new(1, 0, 1, 0); hpTxt.Text = "HP -"
-	end
-	local tool = heldTool(p)
-	info1.Text = "Role: " .. roleName(roleOf(p)) .. "  |  Tool: " .. (tool and tool.Name or "-")
-	local r = rootOf(p)
-	local spd = 0
-	if r then
-		local v = r.AssemblyLinearVelocity
-		spd = math.floor(Vector3.new(v.X, 0, v.Z).Magnitude / CFG.StudsPerMeter + 0.5)
-	end
-	info2.Text = "Akun: " .. p.AccountAge .. " hari  |  Gerak: " .. spd .. " m/s"
-	setThumb(avatar, p, "full")
-end
-
-local function fillRows(list, startIdx)
-	for i = 1, 3 do
-		local p = list[startIdx + i - 1]
-		local row = rows[i]
-		if p and targetPos(p) then
-			row.f.Visible = true
-			row.nm.Text = p.DisplayName
-			row.ds.Text = metersTo(targetPos(p)) .. "m"
-			setThumb(row.img, p, "head")
-		else
-			row.f.Visible = false
-		end
-	end
-end
-
----------------------------------------------------------------------
--- KAMERA PREVIEW (stabil + smooth)
----------------------------------------------------------------------
-local camPanel = N("Frame", {
-	Name = "CamPanel", AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -(PW + 16), 0.5, 0),
-	Size = UDim2.fromOffset(190, 214), BackgroundColor3 = Color3.fromRGB(219, 232, 245), BorderSizePixel = 0, Visible = false,
-}, gui)
-corner(camPanel, 14)
-N("UIStroke", { Thickness = 3, Color = Color3.fromRGB(56, 72, 96) }, camPanel)
-local camTitle = N("TextLabel", {
-	Size = UDim2.new(1, -16, 0, 26), Position = UDim2.fromOffset(10, 4), BackgroundTransparency = 1,
-	Text = "KAMERA", Font = Enum.Font.FredokaOne, TextSize = 18, TextColor3 = Color3.fromRGB(44, 56, 80),
-	TextXAlignment = Enum.TextXAlignment.Left,
-}, camPanel)
-local camInner = N("Frame", {
-	Size = UDim2.new(1, -16, 1, -40), Position = UDim2.fromOffset(8, 32), BackgroundColor3 = Color3.fromRGB(43, 46, 54), BorderSizePixel = 0, ClipsDescendants = true,
-}, camPanel)
-corner(camInner, 10)
-local vp = N("ViewportFrame", {
-	Size = UDim2.new(1, 0, 1, 0), BackgroundColor3 = Color3.fromRGB(58, 64, 78), Ambient = Color3.fromRGB(150, 150, 160),
-	LightColor = Color3.fromRGB(255, 255, 255), LightDirection = Vector3.new(-1, -2, -1),
-}, camInner)
-local vpCam = N("Camera", { FieldOfView = 60 }, vp)
-vp.CurrentCamera = vpCam
-local vpWorld = N("Model", { Name = "World" }, vp)
-local camName = N("TextLabel", {
-	Size = UDim2.new(1, 0, 0, 18), Position = UDim2.fromOffset(0, 4), BackgroundTransparency = 1, Text = "-",
-	Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = RED, TextStrokeTransparency = 0.4, ZIndex = 3,
-}, camInner)
-local camDist = N("TextLabel", {
-	Size = UDim2.new(1, 0, 0, 18), Position = UDim2.new(0, 0, 1, -20), BackgroundTransparency = 1, Text = "",
-	Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Color3.new(1, 1, 1), TextStrokeTransparency = 0.4, ZIndex = 3,
-}, camInner)
-local cbox = N("Frame", { Size = UDim2.fromOffset(60, 60), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), BackgroundTransparency = 1, ZIndex = 3 }, camInner)
-for ax = 0, 1 do for ay = 0, 1 do
-	N("Frame", { Size = UDim2.fromOffset(12, 2), AnchorPoint = Vector2.new(ax, ay), Position = UDim2.new(ax, 0, ay, 0), BackgroundColor3 = RED, BorderSizePixel = 0, ZIndex = 3 }, cbox)
-	N("Frame", { Size = UDim2.fromOffset(2, 12), AnchorPoint = Vector2.new(ax, ay), Position = UDim2.new(ax, 0, ay, 0), BackgroundColor3 = RED, BorderSizePixel = 0, ZIndex = 3 }, cbox)
-end end
-local zoomIdx, ZOOMS = 2, { 7, 13, 24 }
-local zoomBtn = N("TextButton", { Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Text = "", ZIndex = 4 }, camInner)
-track(zoomBtn.MouseButton1Click:Connect(function() zoomIdx = zoomIdx % #ZOOMS + 1 end))
-
--- Mirror: world di-clone SEKALI lalu di-diff (tidak di-clear tiap refresh = tidak kedip)
-local MIRROR_R, MAX_CLONES = 60, 380
-local Mirror = { map = {}, dyn = {}, queue = {}, qi = 1, count = 0, acc = 99 }
-local Char = { src = nil, model = nil, pairs = {} }
-
-function mirrorClear()
-	vpWorld:ClearAllChildren()
-	Mirror.map, Mirror.dyn, Mirror.queue, Mirror.qi, Mirror.count, Mirror.acc = {}, {}, {}, 1, 0, 99
-end
-function clearCharModel()
-	if Char.model then pcall(function() Char.model:Destroy() end) end
-	Char.src, Char.model, Char.pairs = nil, nil, {}
-end
-
-local function stripClone(c)
-	for _, d in ipairs(c:GetDescendants()) do
-		if d:IsA("BaseScript") or d:IsA("Sound") or d:IsA("ProximityPrompt") or d:IsA("BillboardGui") or d:IsA("SurfaceGui")
-			or d:IsA("JointInstance") or d:IsA("Constraint") then
-			pcall(function() d:Destroy() end)
-		end
-	end
-end
-
-local function mirrorAdd(bp)
-	if Mirror.map[bp] ~= nil or not bp.Parent then return end
-	local ok, c = pcall(function() return bp:Clone() end)
-	if not ok or not c then Mirror.map[bp] = false return end
-	stripClone(c)
-	c.Anchored = true
-	c.CFrame = bp.CFrame
-	c.Parent = vpWorld
-	Mirror.map[bp] = c
-	Mirror.count += 1
-	if not bp.Anchored then Mirror.dyn[bp] = c end
-end
-
-local function mirrorRefresh(center)
-	local params = OverlapParams.new()
-	params.FilterType = Enum.RaycastFilterType.Exclude
-	params.FilterDescendantsInstances = { gui }
-	local found = Workspace:GetPartBoundsInRadius(center, MIRROR_R + 14, params)
-	local keep, cand = {}, {}
-	for _, bp in ipairs(found) do
-		if bp:IsA("BasePart") and not bp:IsA("Terrain") and bp.Transparency < 1 and bp.Size.Magnitude > 0.5 and not inPlayerChar(bp) then
-			keep[bp] = true
-			if Mirror.map[bp] == nil then
-				local edge = (bp.Position - center).Magnitude - bp.Size.Magnitude / 2
-				if edge < MIRROR_R then cand[#cand + 1] = { bp, edge } end
-			end
-		end
-	end
-	for bp, c in pairs(Mirror.map) do
-		if not keep[bp] or not bp.Parent then
-			if c then pcall(function() c:Destroy() end) Mirror.count -= 1 end
-			Mirror.map[bp] = nil
-			Mirror.dyn[bp] = nil
-		elseif c and c.CFrame ~= bp.CFrame then
-			c.CFrame = bp.CFrame
-		end
-	end
-	table.sort(cand, function(a, b) return a[2] < b[2] end)
-	local q, room = {}, MAX_CLONES - Mirror.count
-	for i = 1, math.min(#cand, math.max(room, 0)) do q[i] = cand[i][1] end
-	Mirror.queue, Mirror.qi = q, 1
-end
-
-local function relPath(inst, from)
-	local names, cur = {}, inst
-	while cur and cur ~= from do table.insert(names, 1, cur.Name) cur = cur.Parent end
-	return names
-end
-
--- clone seluruh karakter target (baju/aksesoris lengkap), pose di-sync tiap frame
-local function buildCharModel(char)
-	clearCharModel()
-	Char.src = char
-	if not char then return end
-	pcall(function() char.Archivable = true end)
-	local ok, m = pcall(function() return char:Clone() end)
-	if not ok or not m then return end
-	local prs = {}
-	for _, d in ipairs(char:GetDescendants()) do
-		if d:IsA("BasePart") then
-			local t = m
-			for _, n in ipairs(relPath(d, char)) do t = t and t:FindFirstChild(n) end
-			if t and t:IsA("BasePart") then prs[#prs + 1] = { d, t } end
-		end
-	end
-	stripClone(m)
-	for _, d in ipairs(m:GetDescendants()) do
-		if d:IsA("BasePart") then d.Anchored = true d.CanCollide = false end
-		if d:IsA("Humanoid") then
-			d.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
-			d.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
-		end
-	end
-	m.Name = "Target"
-	m.Parent = vp
-	Char.src, Char.model, Char.pairs = char, m, prs
-end
-
-local camTarget = nil
-local camFocus, camPosS, camDir, zoomS = nil, nil, Vector3.new(0, 0, 1), ZOOMS[zoomIdx]
-
-local function stepCam(dt)
-	if not (camPanel.Visible and camTarget and camTarget.Parent) then return end
-	local tp = livePos(camTarget)
-	if not tp then return end
-	dt = math.min(dt, 0.1)
-
-	-- fokus smooth (snap kalau target teleport jauh)
-	if not camFocus or (camFocus - tp).Magnitude > 90 then
-		camFocus, camPosS = tp, nil
-		Mirror.acc = 99
-	else
-		camFocus = camFocus:Lerp(tp, 1 - math.exp(-dt * 9))
-	end
-
-	-- arah kamera lambat berputar mengikuti posisi kita
-	local me = rootOf(LP)
-	if me then
-		local flat = Vector3.new(me.Position.X - tp.X, 0, me.Position.Z - tp.Z)
-		if flat.Magnitude > 1 then camDir = camDir:Lerp(flat.Unit, 1 - math.exp(-dt * 2.5)) end
-	end
-	local dirU = Vector3.new(camDir.X, 0, camDir.Z)
-	dirU = dirU.Magnitude > 0.05 and dirU.Unit or Vector3.new(0, 0, 1)
-	zoomS += (ZOOMS[zoomIdx] - zoomS) * (1 - math.exp(-dt * 6))
-
-	local want = camFocus + dirU * zoomS + Vector3.new(0, zoomS * 0.4 + 1.5, 0)
-	camPosS = camPosS and camPosS:Lerp(want, 1 - math.exp(-dt * 12)) or want
-	vpCam.CFrame = CFrame.lookAt(camPosS, camFocus + Vector3.new(0, 1, 0))
-
-	-- model karakter target (live pose)
-	local info = targetInfo(camTarget)
-	local wantChar = (info and info.adornee == camTarget.Character) and camTarget.Character or nil
-	if wantChar ~= Char.src then buildCharModel(wantChar) end
-	for _, pr in ipairs(Char.pairs) do
-		if pr[1].Parent and pr[2].Parent then pr[2].CFrame = pr[1].CFrame end
-	end
-
-	-- world: diff berkala + clone bertahap (maks 14 / frame)
-	Mirror.acc += dt
-	if Mirror.acc > 0.7 then
-		Mirror.acc = 0
-		pcall(mirrorRefresh, camFocus)
-	end
-	local n = 0
-	while Mirror.qi <= #Mirror.queue and n < 14 do
-		mirrorAdd(Mirror.queue[Mirror.qi])
-		Mirror.qi += 1
-		n += 1
-	end
-	for bp, c in pairs(Mirror.dyn) do
-		if bp.Parent and c.Parent then c.CFrame = bp.CFrame end
-	end
-end
-track(RunService.RenderStepped:Connect(function(dt) pcall(stepCam, dt) end))
-
----------------------------------------------------------------------
--- LOOP PANEL
----------------------------------------------------------------------
-local lastRole = nil
-local function updatePanel()
-	local role, roleSrc = myRole()
-	local now = os.clock()
-	if role ~= lastRole then
-		lastRole = role
-		if role then Notify({ title = "Role Terdeteksi", key = "role", lines = { { "info", "Kamu: " .. roleName(role) }, { "info", "Sumber: " .. tostring(roleSrc or "-") } } }) end
-	end
-
-	local showPanel, hl, list, sure = false, {}, nil, true
-	local active = roundActive()
-	if not active then
-		showPanel = false   -- lobby: panel & ESP dimatikan
-	elseif role == "hider" and (State.AutoHide or State.AutoDetect) then
-		-- kamu SEMBUNYI -> tampilkan PENCARI
-		showPanel = true
-		panelTitle.Text = "PENCARI"
-		camTitle.Text = "KAMERA PENCARI"
-		list, sure = seekerList()
-		list = sortByDistance(list)
-	elseif role == "seeker" and State.AutoDetect then
-		-- kamu PENCARI -> tampilkan yang SEDANG SEMBUNYI
-		showPanel = true
-		panelTitle.Text = "PERSEMBUNYI"
-		camTitle.Text = "KAMERA PERSEMBUNYI"
-		list = sortByDistance(hiderList())
-		for _, p in ipairs(list) do lastPos(p, now) end
-	end
-
-	local target
-	if showPanel then
-		target = stickyPick(list)
-		local ordered = {}
-		if target then ordered[1] = target end
-		for _, p in ipairs(list) do
-			hl[p] = true
-			if p ~= target then ordered[#ordered + 1] = p end
-		end
-		local tag
-		if role == "hider" then
-			tag = target and (sure and "pencari terdekat" or "pencari (perkiraan)") or "tidak ada pencari"
-		else
-			local s = target and stillSince[target]
-			tag = target and ((s and now - s.t > 2) and "sedang bersembunyi" or "bergerak") or "tidak ada target"
-		end
-		fillMain(target, tag)
-		fillRows(ordered, 2)
-	end
-	panel.Visible = showPanel
-	camTarget = target
-	camPanel.Visible = showPanel and State.CamPreview and target ~= nil
-	if camPanel.Visible then
-		camName.Text = target.DisplayName
-		local lp = livePos(target)
-		camDist.Text = lp and (metersTo(lp) .. "m") or ""
-	else
-		mirrorClear(); clearCharModel(); camFocus, camPosS = nil, nil
-	end
-	setHighlights(hl)
-end
-
-task.spawn(function()
-	while Hub.Running do
-		pcall(updatePanel)
-		task.wait(0.2)
-	end
-end)
-
----------------------------------------------------------------------
--- AUTO HIDE
----------------------------------------------------------------------
-local Hide = { graceUntil = os.clock() + 4, parts = {}, lastScan = 0, spot = nil, busy = false, lastCalc = 0, bad = {}, lastHit = 0, urgent = false }
-
-local function rayParams()
-	local rp = RaycastParams.new()
-	rp.FilterType = Enum.RaycastFilterType.Exclude
-	local ex = {}
-	for _, p in ipairs(Players:GetPlayers()) do if p.Character then ex[#ex + 1] = p.Character end end
-	rp.FilterDescendantsInstances = ex
-	rp.IgnoreWater = true
-	return rp
-end
-
-local function scanMap()
-	local parts, n = {}, 0
-	for _, d in ipairs(Workspace:GetDescendants()) do
-		n += 1
-		if n % 1500 == 0 then task.wait() end
-		if d:IsA("BasePart") and not d:IsA("Terrain") and d.Transparency < 0.95 then
-			local s = d.Size
-			local m = math.max(s.X, s.Y, s.Z)
-			if m >= 1.5 and m <= 150 and not inCharacter(d) then
-				parts[#parts + 1] = d
-			end
-		end
-	end
-	Hide.parts = parts
-	Hide.lastScan = os.clock()
-end
-
-local DIRS = {}
-for i = 0, 7 do
-	local a = math.rad(i * 45)
-	DIRS[#DIRS + 1] = Vector3.new(math.cos(a), 0, math.sin(a))
-end
-
-local function enclosure(pos, rp)
-	local score = 0
-	for _, d in ipairs(DIRS) do
-		if Workspace:Raycast(pos, d * 7, rp) then score += 1 end
-	end
-	if Workspace:Raycast(pos, Vector3.new(0, 12, 0), rp) then score += 2 end
-	return score
-end
-
-local function minDist(pos, list)
-	if #list == 0 then return 0 end
-	local m = math.huge
-	for _, sp in ipairs(list) do m = math.min(m, (pos - sp).Magnitude) end
-	return m
-end
-
--- ambil part, condong ke yang JAUH dari pencari (support jarak jauh)
-local function pickPart(parts, seekPs, minD)
-	local best, bestD
-	for _ = 1, 4 do
-		local part = parts[math.random(1, #parts)]
-		if part and part.Parent then
-			if #seekPs == 0 then return part end
-			local d = minDist(part.Position, seekPs)
-			if d >= minD then return part end
-			if not bestD or d > bestD then best, bestD = part, d end
-		end
-	end
-	return best
-end
-
-local function sampleSpots(rp, seekPs, safeIn)
-	local safe = safeIn == 0 and 1e9 or safeIn   -- mode Maks: condong ke part paling jauh dari pencari
-	local out = {}
-	local parts = Hide.parts
-	local myRoot = rootOf(LP)
-	if #parts == 0 then
-		if not myRoot then return out end
-		for i = 1, CFG.HideSamples do
-			local off = Vector3.new(math.random(-300, 300), 20, math.random(-300, 300))
-			local hit = Workspace:Raycast(myRoot.Position + off, Vector3.new(0, -80, 0), rp)
-			if hit then
-				local pos = hit.Position + Vector3.new(0, 3, 0)
-				out[#out + 1] = { pos = pos, enc = enclosure(pos, rp) }
-			end
-			if i % 70 == 0 then task.wait() end
-		end
-		return out
-	end
-	for i = 1, CFG.HideSamples do
-		local part = pickPart(parts, seekPs, safe * 0.8)
-		if part and part.Parent then
-			local pos
-			if math.random() < 0.4 and part.Size.X >= 2.5 and part.Size.Z >= 2.5 then
-				pos = part.Position + Vector3.new(0, part.Size.Y / 2 + 3, 0)
-			else
-				local ang = math.random() * math.pi * 2
-				local off = Vector3.new(math.cos(ang), 0, math.sin(ang)) * (math.max(part.Size.X, part.Size.Z) / 2 + 2.5)
-				local hit = Workspace:Raycast(part.Position + off + Vector3.new(0, 6, 0), Vector3.new(0, -60, 0), rp)
-				if hit then pos = hit.Position + Vector3.new(0, 3, 0) end
-			end
-			if pos then
-				local clear = not Workspace:Raycast(pos, Vector3.new(0, 4, 0), rp)
-				if clear or math.random() < 0.3 then
-					out[#out + 1] = { pos = pos, enc = enclosure(pos, rp) }
-				end
-			end
-		end
-		if i % 70 == 0 then task.wait() end
-	end
-	return out
-end
-
-local function evalSpot(c, seekPs, rp, safe)
-	local now = os.clock()
-	local score = c.enc * 3
-	if #seekPs > 0 then
-		score += math.min(c.nd / 5, safe == 0 and 400 or 60)    -- makin jauh makin bagus (tanpa batas kalau mode Maks)
-		if safe > 0 and c.nd < safe then score -= (safe - c.nd) * 0.4 end
-		-- terlihat oleh pencari (garis pandang, jarak berapa pun) = jelek; terhalang = bagus
-		c.vis = 0
-		for i = 1, math.min(#seekPs, 6) do
-			local from = seekPs[i] + Vector3.new(0, 1.5, 0)
-			local to = c.pos + Vector3.new(0, 1.5, 0)
-			if Workspace:Raycast(from, to - from, rp) then score += 50 else c.vis += 1 end
-		end
-		-- jalur terdekat dari seeker terdekat
-		local near, nd = seekPs[1], math.huge
-		for _, sp in ipairs(seekPs) do
-			local d = (sp - c.pos).Magnitude
-			if d < nd then near, nd = sp, d end
-		end
-		pcall(function()
-			local path = PathfindingService:CreatePath({ AgentRadius = 2, AgentHeight = 5, AgentCanJump = true })
-			path:ComputeAsync(near, c.pos)
-			if path.Status ~= Enum.PathStatus.Success then
-				score += 35
-			else
-				local wps = path:GetWaypoints()
-				local len, jumps = 0, 0
-				for i = 2, #wps do
-					len += (wps[i].Position - wps[i - 1].Position).Magnitude
-					if wps[i].Action == Enum.PathWaypointAction.Jump then jumps += 1 end
-				end
-				score += math.min(len / 8, 20) + math.min(jumps * 3, 12)
-			end
-		end)
-	end
-	-- jangan balik ke spot tempat kita ditembak
-	for _, b in ipairs(Hide.bad) do
-		if b.t > now and (c.pos - b.pos).Magnitude < 60 then score -= 60 end
-	end
-	return score
-end
-
-local function computeBestSpot(urgent)
-	if Hide.busy then return nil end
-	Hide.busy = true
-	Hide.lastCalc = os.clock()
-	local best
-	pcall(function()
-		if #Hide.parts == 0 or os.clock() - Hide.lastScan > 180 then
-			setStatus("Scan map...")
-			scanMap()
-			local okScan = #Hide.parts > 0
-			if not Hide.scanNotified or not okScan then Hide.scanNotified = true Notify({ title = "Scan Map", key = "scan", dur = 3, lines = { { okScan and "ok" or "err", okScan and (#Hide.parts .. " part ditemukan") or "part tidak ditemukan" } } }) end
-		end
-		local rp = rayParams()
-		local seekPs = seekerPositions()
-		local safe = safeStuds()
-		local cands = sampleSpots(rp, seekPs, safe)
-		local now = os.clock()
-		for _, c in ipairs(cands) do
-			c.nd = minDist(c.pos, seekPs)
-			local pre = c.enc * 3
-			if #seekPs > 0 then
-				pre += math.min(c.nd / 5, safe == 0 and 400 or 60)
-				if safe > 0 and c.nd < safe then pre -= (safe - c.nd) * 0.4 end
-			end
-			for _, b in ipairs(Hide.bad) do
-				if b.t > now and (c.pos - b.pos).Magnitude < 60 then pre -= 60 end
-			end
-			c.pre = pre
-		end
-		table.sort(cands, function(a, b) return a.pre > b.pre end)
-		local limit = urgent and 8 or CFG.HidePathChecks
-		local bestScore
-		for i = 1, math.min(#cands, limit) do
-			if not (State.AutoHide and Hub.Running) then break end
-			local sc = evalSpot(cands[i], seekPs, rp, safe)
-			if not bestScore or sc > bestScore then
-				best, bestScore = cands[i], sc
-			end
-			task.wait()
-		end
-		if best then best = { pos = best.pos, score = bestScore, nearest = best.nd, vis = best.vis or 0, hasSeeker = #seekPs > 0 } end
-	end)
-	Hide.busy = false
-	return best
-end
-
--- teleport tanpa batas jarak + verifikasi (kalau server mengembalikan posisi, coba lagi dengan cara lain)
-local function goToSpot(spot)
-	if not spot then return false end
-	for attempt = 1, 4 do
-		local char = LP.Character
-		local r = rootOf(LP)
-		if not (char and r) then return false end
-		local h = humOf(LP)
-		if h then
-			if h.Sit then h.Sit = false end
-			h.PlatformStand = false
-		end
-		local target = CFrame.new(spot.pos)
-		pcall(function() r.AssemblyLinearVelocity = Vector3.zero r.AssemblyAngularVelocity = Vector3.zero end)
-		if attempt == 1 or attempt == 3 then
-			pcall(function() r.CFrame = target end)
-		else
-			pcall(function() char:PivotTo(target) end)
-		end
-		task.wait(0.35)
-		r = rootOf(LP)
-		if r and (r.Position - spot.pos).Magnitude < 25 then return true end
-	end
-	return false
-end
-
-function Hub.RequestHide(force)
-	if force then Hide.lastCalc = 0 Hide.spot = nil end
-end
-
--- kena tembak -> pindah ke posisi aman (jauh dari pencari)
-function Hub.OnHit(reason)
-	local now = os.clock()
-	if now - Hide.lastHit < 1.2 then return end
-	Hide.lastHit = now
-	if not State.AutoHide or myRole() == "seeker" then return end
+local RespawnCF = nil
+do
 	local r = rootOf(LP)
-	if r then
-		Hide.bad[#Hide.bad + 1] = { pos = r.Position, t = now + 90 }
-		if #Hide.bad > 8 then table.remove(Hide.bad, 1) end
-	end
-	Hide.urgent = true
-	Notify({ title = "Terkena Tembakan", key = "hit", dur = 3.5, lines = { { "err", "Pindah ke posisi aman..." } } })
-end
-
-task.spawn(function()
-	while Hub.Running do
-		task.wait(0.3)
-		local okLoop, err = pcall(function()
-			if not State.AutoHide then Hide.spot = nil return end
-			if myRole() == "seeker" or not alive(LP) then return end
-			if not roundActive() then
-				Hide.spot = nil
-				setStatus("Menunggu ronde dimulai (lobby)...")
-				return
-			end
-			local now = os.clock()
-			if now < Hide.graceUntil then return end
-			local seekPs = seekerPositions()
-			local r = rootOf(LP)
-			local safe = safeStuds()
-			local exposed, nearestD = false, math.huge
-			if r and #seekPs > 0 then
-				local rp = rayParams()
-				for _, sp in ipairs(seekPs) do
-					local d = (sp - r.Position).Magnitude
-					nearestD = math.min(nearestD, d)
-					if not exposed then
-						-- terlihat pencari = terancam, BERAPA PUN jaraknya (senjata jarak jauh)
-						local from = sp + Vector3.new(0, 1.5, 0)
-						local to = r.Position + Vector3.new(0, 1.5, 0)
-						if not Workspace:Raycast(from, to - from, rp) then exposed = true end
-						if safe > 0 and d < safe * 0.25 then exposed = true end
-					end
-				end
-			end
-			local urgent = Hide.urgent
-			local need = urgent or (not Hide.spot) or (exposed and now - Hide.lastCalc > 2.5)
-			if not need or Hide.busy then return end
-			Hide.urgent = false
-			local best = computeBestSpot(urgent)
-			if not best then
-				setStatus("Tidak menemukan spot, coba lagi...")
-				Notify({ title = "Auto Hide", key = "hide", lines = { { "warn", "Tidak menemukan spot aman" } } })
-				return
-			end
-			local better = (not best.hasSeeker) or (exposed and best.vis == 0) or best.nearest > nearestD * 1.2 + 15
-			if not (urgent or not Hide.spot or better) then return end
-			local okMove = goToSpot(best)
-			Hide.spot = best
-			local m = best.hasSeeker and (math.floor(best.nearest / CFG.StudsPerMeter + 0.5) .. "m") or "-"
-			if okMove then
-				setStatus(("Bersembunyi (jarak pencari %s)"):format(m))
-				Notify({ title = urgent and "Posisi Aman" or "Auto Hide", key = "hide", lines = {
-					{ "ok", "Jarak pencari terdekat: " .. m },
-					{ best.vis == 0 and "ok" or "warn", best.vis == 0 and "Terhalang dari pandangan pencari" or "Masih terlihat pencari (spot terbaik yang ada)" },
-				} })
-			else
-				setStatus("Teleport ditolak server")
-				Notify({ title = "Auto Hide", key = "hide", lines = { { "err", "Teleport ditolak / dikembalikan server" } } })
-			end
-		end)
-		if not okLoop then warn("[VERX] AutoHide: " .. tostring(err)) end
-	end
-end)
-
----------------------------------------------------------------------
--- DETEKSI TERTEMBAK (health turun / nyawa turun / status tertangkap)
----------------------------------------------------------------------
-local charConns = {}
-local function clearCharConns()
-	for _, c in ipairs(charConns) do pcall(function() c:Disconnect() end) end
-	charConns = {}
-end
-
-local function watchInst(inst, bucket)
-	local function add(c) bucket[#bucket + 1] = c end
-	local prev = {}
-	local okA, attrs = pcall(function() return inst:GetAttributes() end)
-	if okA then for k, v in pairs(attrs) do prev[k] = v end end
-	add(inst.AttributeChanged:Connect(function(name)
-		local v, old = inst:GetAttribute(name), prev[name]
-		prev[name] = v
-		if type(v) == "number" and type(old) == "number" and v < old and matchAny(name, CFG.LifeWords) then
-			Hub.OnHit(name)
-		elseif v == true and old ~= true and matchAny(name, CFG.CaughtWords) then
-			Hub.OnHit(name)
-		end
+	if r then RespawnCF = r.CFrame end
+	track(LP.CharacterAdded:Connect(function(ch)
+		local hrp = ch:WaitForChild("HumanoidRootPart", 5)
+		if hrp then RespawnCF = hrp.CFrame end
 	end))
-	for _, ch in ipairs(inst:GetChildren()) do
-		if (ch:IsA("IntValue") or ch:IsA("NumberValue")) and matchAny(ch.Name, CFG.LifeWords) then
-			local last = ch.Value
-			add(ch.Changed:Connect(function(v)
-				if v < last then Hub.OnHit(ch.Name) end
-				last = v
-			end))
-		elseif ch:IsA("BoolValue") and matchAny(ch.Name, CFG.CaughtWords) then
-			add(ch.Changed:Connect(function(v) if v then Hub.OnHit(ch.Name) end end))
-		end
-	end
 end
 
-local permWatch = {}
-watchInst(LP, permWatch)
-for _, c in ipairs(permWatch) do track(c) end
-
-local function hookChar(char)
-	clearCharConns()
-	Hide.spot = nil
-	Hide.urgent = false
-	Hide.graceUntil = os.clock() + 4   -- jangan langsung teleport saat spawn / masuk game
-	watchInst(char, charConns)
-	task.spawn(function()
-		local hum = char:WaitForChild("Humanoid", 10)
-		if not hum or not Hub.Running then return end
-		local last = hum.Health
-		charConns[#charConns + 1] = hum.HealthChanged:Connect(function(h)
-			if h < last - 0.01 and h > 0 then Hub.OnHit("health") end
-			last = h
-		end)
-	end)
-end
-track(LP.CharacterAdded:Connect(hookChar))
-if LP.Character then hookChar(LP.Character) end
-
----------------------------------------------------------------------
--- AUTO KILL
----------------------------------------------------------------------
 local function getTool()
 	local ch = LP.Character
 	if not ch then return nil end
@@ -1736,163 +1185,944 @@ local function getTool()
 	return t
 end
 
-local ACTION_WORDS = { "tag", "catch", "kill", "eliminate", "tangkap", "bunuh", "hit", "grab", "find", "found" }
-local aimPos = nil
-track(RunService.RenderStepped:Connect(function()
-	if aimPos and State.AutoKill then
-		local cam = Workspace.CurrentCamera
-		if cam then cam.CFrame = CFrame.lookAt(cam.CFrame.Position, aimPos) end
-	end
-end))
-
-local function attack(target, info)
-	local tparts = info.parts
-	local tool = getTool()
-	if tool then
-		pcall(function() tool:Activate() end)
-		if firetouchinterest then
-			for _, tp in ipairs(tool:GetDescendants()) do
-				if tp:IsA("BasePart") then
-					for _, part in ipairs(tparts) do
-						pcall(firetouchinterest, tp, part, 0)
-						pcall(firetouchinterest, tp, part, 1)
-					end
-				end
-			end
-		end
-	end
-	local params = OverlapParams.new()
-	params.FilterType = Enum.RaycastFilterType.Exclude
-	params.FilterDescendantsInstances = { LP.Character or gui }
-	local seen = {}
-	for _, bp in ipairs(Workspace:GetPartBoundsInRadius(info.pos, 8, params)) do
-		for _, ch in ipairs(bp:GetChildren()) do
-			if not seen[ch] then
-				seen[ch] = true
-				local owned = info.adornee and ch:IsDescendantOf(info.adornee)
-				if ch:IsA("ProximityPrompt") and ch.Enabled and fireproximityprompt
-					and (owned or matchAny(ch.ActionText, ACTION_WORDS) or matchAny(ch.Name, ACTION_WORDS)) then
-					pcall(fireproximityprompt, ch)
-				elseif ch:IsA("ClickDetector") and fireclickdetector and owned then
-					pcall(fireclickdetector, ch)
-				end
-			end
-		end
-	end
-	if tool and VIM then
-		local cam = Workspace.CurrentCamera
-		local v = cam:WorldToViewportPoint(info.pos)
-		local vsz = cam.ViewportSize
-		local x = math.clamp(v.X, 0, vsz.X)
-		local y = math.clamp(v.Y, 0, vsz.Y)
+local function tpTo(cf)
+	local r = rootOf(LP)
+	if r and cf then
 		pcall(function()
-			VIM:SendMouseButtonEvent(x, y, 0, true, game, 0)
-			VIM:SendMouseButtonEvent(x, y, 0, false, game, 0)
+			r.AssemblyLinearVelocity = Vector3.zero
+			r.CFrame = cf
 		end)
 	end
 end
 
--- FOKUS 1 target sampai metong, baru cari target berikutnya
-local killedUntil = {}   -- target yang baru metong tidak dipilih lagi sebentar (menghindari respawn/spectator)
-local curTarget, lostSince = nil, nil
-local function releaseTarget() curTarget, lostSince, aimPos = nil, nil, nil end
+local function tpRespawn()
+	if RespawnCF then tpTo(RespawnCF + Vector3.new(0, 3, 0)) end
+end
 
-task.spawn(function()
-	while Hub.Running do
-		task.wait(0.1)
-		local okLoop, err = pcall(function()
-			if not (State.AutoKill and State.AutoDetect and myRole() == "seeker" and alive(LP) and roundActive()) then
-				releaseTarget()
-				return
+local function firePromptNear(pos, radius)
+	local rp = OverlapParams.new()
+	rp.FilterType = Enum.RaycastFilterType.Exclude
+	rp.FilterDescendantsInstances = { LP.Character or gui }
+	for _, bp in ipairs(Workspace:GetPartBoundsInRadius(pos, radius or 10, rp)) do
+		for _, ch in ipairs(bp:GetChildren()) do
+			if ch:IsA("ProximityPrompt") and ch.Enabled and fireproximityprompt then
+				pcall(fireproximityprompt, ch)
+			elseif ch:IsA("ClickDetector") and fireclickdetector then
+				pcall(fireclickdetector, ch)
 			end
-			local now = os.clock()
+		end
+	end
+end
 
-			-- 1) target sekarang sudah metong -> cari yang baru
-			if curTarget and isDown(curTarget) then
-				killedUntil[curTarget] = now + 12
-				Notify({ title = "Auto Kill", key = "kill_done", lines = { { "ok", "Metong: " .. curTarget.Name } } })
-				releaseTarget()
+local function findEggsOrFruits()
+	local out = {}
+	for _, d in ipairs(Workspace:GetDescendants()) do
+		if (d:IsA("Model") or d:IsA("BasePart")) and matchAny(d.Name, { "fruit", "buah", "berry", "apple", "mango", "egg", "telur", "dino" }) then
+			if not inPlayerChar(d) then
+				local rarity = d:GetAttribute("Rarity") or d:GetAttribute("Income") or "Common"
+				local mps = d:GetAttribute("MoneyPerSecond") or d:GetAttribute("MPS") or d:GetAttribute("Value") or 0
+				local bp = d:IsA("BasePart") and d or d:FindFirstChildWhichIsA("BasePart", true)
+				if bp then
+					out[#out + 1] = { inst = d, part = bp, rarity = tostring(rarity), mps = tonumber(mps) or 0 }
+				end
 			end
+		end
+	end
+	table.sort(out, function(a, b) return a.mps > b.mps end)
+	return out
+end
 
-			-- 2) belum punya target -> ambil yang terdekat (yang masih hidup), lalu KUNCI
-			if not curTarget then
-				for _, p in ipairs(sortByDistance(hiderList())) do
-					if (not killedUntil[p] or killedUntil[p] < now) and targetPos(p) then
-						curTarget, lostSince = p, nil
-						Notify({ title = "Auto Kill", key = "kill", dur = 3, lines = { { "info", "Fokus: " .. p.Name .. "  (" .. metersTo(targetPos(p)) .. "m)" } } })
+local function findOtherPlayerEggs()
+	local out = {}
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= LP and p.Character then
+			for _, d in ipairs(p.Character:GetDescendants()) do
+				if (d:IsA("Model") or d:IsA("BasePart")) and matchAny(d.Name, { "egg", "telur", "dino" }) then
+					local bp = d:IsA("BasePart") and d or d:FindFirstChildWhichIsA("BasePart", true)
+					if bp then out[#out + 1] = { player = p, part = bp, name = d.Name } end
+				end
+			end
+		end
+	end
+	return out
+end
+
+local function isExecutorOrInputGui(obj)
+	if not obj then return false end
+	if obj:IsA("TextBox") then return true end
+	local cur = obj
+	while cur and cur ~= game do
+		local n = string.lower(tostring(cur.Name or ""))
+		if n:find("delta") or n:find("executor") or n:find("console") or n:find("script")
+			or n:find("editor") or n:find("input") or n:find("keyboard") or n:find("ime")
+			or n:find("textbox") or n:find("chat") then
+			return true
+		end
+		cur = cur.Parent
+	end
+	return false
+end
+
+local lastBtnClick = {}
+local function pressGuiAtCenter(obj)
+	if not obj or isExecutorOrInputGui(obj) then return end
+	if obj:IsA("GuiButton") and firesignal then
+		pcall(firesignal, obj.MouseButton1Click)
+		pcall(firesignal, obj.MouseButton1Down)
+		pcall(firesignal, obj.Activated)
+	end
+end
+
+
+
+local function fireGuiButton(btn)
+	if not btn or isExecutorOrInputGui(btn) then return end
+	if btn:IsA("GuiButton") then
+		if firesignal then
+			pcall(firesignal, btn.MouseButton1Down)
+			pcall(firesignal, btn.MouseButton1Click)
+			pcall(firesignal, btn.Activated)
+		end
+	end
+end
+
+local function clickTembakButton()
+	local keywords = { "tembak", "shoot", "fire", "attack", "serang" }
+	for _, d in ipairs(PG:GetDescendants()) do
+		if not d:IsDescendantOf(gui) and not isExecutorOrInputGui(d) and (d:IsA("GuiButton") or d:IsA("ImageButton")) then
+			local matched = matchAny(d.Name, keywords)
+			if not matched and d:IsA("TextButton") then
+				matched = matchAny(d.Text, keywords)
+			end
+			if not matched then
+				for _, ch in ipairs(d:GetChildren()) do
+					if (ch:IsA("TextLabel") or ch:IsA("TextButton")) and matchAny(ch.Text, keywords) then
+						matched = true
 						break
 					end
 				end
 			end
-
-			-- 3) serang target terkunci
-			local myRoot = rootOf(LP)
-			local info = curTarget and targetInfo(curTarget)
-			if curTarget and myRoot and info and info.pos then
-				lostSince = nil
-				local d = (info.pos - myRoot.Position).Magnitude
-				local origin = myRoot.Position + Vector3.new(0, 1.5, 0)
-				local los = not Workspace:Raycast(origin, info.pos - origin, rayParams())
-				-- mendekat hanya kalau terlalu jauh, atau terhalang DAN masih agak jauh (hindari teleport berulang)
-				if d > CFG.KillRange or (not los and d > 12) then
-					local flat = Vector3.new(myRoot.Position.X - info.pos.X, 0, myRoot.Position.Z - info.pos.Z)
-					flat = flat.Magnitude > 0.1 and flat.Unit or Vector3.new(0, 0, 1)
-					local np = info.pos + flat * 9 + Vector3.new(0, 2, 0)
-					myRoot.AssemblyLinearVelocity = Vector3.zero
-					myRoot.CFrame = CFrame.lookAt(np, Vector3.new(info.pos.X, np.Y, info.pos.Z))
-				end
-				aimPos = info.pos
-				attack(curTarget, info)
-				setStatus("Kill: " .. curTarget.Name)
-			elseif curTarget then
-				-- posisi target tidak ketemu: tunggu 6 detik, baru lepas
-				lostSince = lostSince or now
-				aimPos = nil
-				if now - lostSince > 6 then
-					killedUntil[curTarget] = now + 4
-					releaseTarget()
-				end
-			else
-				aimPos = nil
-				setStatus("Tidak ada target.")
+			if matched and not isExecutorOrInputGui(d) then
+				pcall(fireGuiButton, d)
 			end
+		end
+	end
+end
+
+-- Egg Finder Window
+local finderWin = N("Frame", {
+	Name = "EggFinderWin", Size = UDim2.fromOffset(255, 290), Position = UDim2.new(1, -270, 0, 150),
+	BackgroundColor3 = T.ContentBg, BorderSizePixel = 0, Active = true, Visible = false, ZIndex = 10,
+}, gui)
+corner(finderWin, 10)
+N("UIStroke", { Thickness = 1, Color = Color3.new(1, 1, 1), Transparency = 0.85 }, finderWin)
+local fHead = N("Frame", { Size = UDim2.new(1, 0, 0, 30), BackgroundColor3 = T.Sidebar, Active = true, ZIndex = 11 }, finderWin)
+corner(fHead, 10)
+N("TextLabel", { Size = UDim2.new(1, -36, 1, 0), Position = UDim2.fromOffset(10, 0), BackgroundTransparency = 1, Text = "Egg Finder", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = T.Text, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 11 }, fHead)
+local fClose = N("TextButton", { Size = UDim2.fromOffset(22, 20), Position = UDim2.new(1, -28, 0, 5), BackgroundColor3 = T.Card, Text = "X", Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = T.Text, ZIndex = 11 }, fHead)
+corner(fClose, 5)
+attachDrag(fHead, finderWin)
+track(fClose.MouseButton1Click:Connect(function() finderWin.Visible = false end))
+
+local fList = N("ScrollingFrame", {
+	Size = UDim2.new(1, -12, 1, -40), Position = UDim2.fromOffset(6, 34),
+	BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3,
+	CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ZIndex = 11,
+}, finderWin)
+N("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, fList)
+
+local function refreshFinder()
+	for _, c in ipairs(fList:GetChildren()) do
+		if c:IsA("Frame") then c:Destroy() end
+	end
+	local list = findEggsOrFruits()
+	for i = 1, math.min(#list, 20) do
+		local item = list[i]
+		local row = N("Frame", { Size = UDim2.new(1, -4, 0, 42), BackgroundColor3 = T.Card, BackgroundTransparency = 0.2, LayoutOrder = i, ZIndex = 11 }, fList)
+		corner(row, 7)
+		N("TextLabel", {
+			Size = UDim2.new(1, -66, 0, 17), Position = UDim2.fromOffset(8, 3), BackgroundTransparency = 1,
+			Text = item.inst.Name .. " [" .. item.rarity .. "]", Font = Enum.Font.GothamBold, TextSize = 11,
+			TextColor3 = T.Text, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 11,
+		}, row)
+		N("TextLabel", {
+			Size = UDim2.new(1, -66, 0, 15), Position = UDim2.fromOffset(8, 20), BackgroundTransparency = 1,
+			Text = tostring(item.mps) .. "/s  |  " .. metersTo(item.part.Position) .. "m", Font = Enum.Font.Gotham,
+			TextSize = 10, TextColor3 = T.Ok, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 11,
+		}, row)
+		local goBtn = N("TextButton", {
+			Size = UDim2.fromOffset(50, 26), Position = UDim2.new(1, -56, 0.5, -13), BackgroundColor3 = T.Accent,
+			Text = "AMBIL", Font = Enum.Font.GothamBold, TextSize = 10, TextColor3 = Color3.new(1, 1, 1), ZIndex = 11,
+		}, row)
+		corner(goBtn, 6)
+		goBtn.MouseButton1Click:Connect(function()
+			tpTo(item.part.CFrame + Vector3.new(0, 2, 0))
+			firePromptNear(item.part.Position, 14)
 		end)
-		if not okLoop then warn("[VERX] AutoKill: " .. tostring(err)) end
+	end
+end
+
+
+track(LP.CharacterAdded:Connect(function(ch)
+	Hub.FocusedCombatTarget = nil
+	Hub.LockedCombatTarget = nil
+	local hum = ch:WaitForChild("Humanoid", 8)
+	if hum then
+		track(hum.Died:Connect(function()
+			Hub.FocusedCombatTarget = nil
+	Hub.LockedCombatTarget = nil
+			if Hub.Running and State.AutoReplay then
+				task.wait(0.6)
+				pcall(clickReplayOrPlayAgain)
+				pcall(tpRespawn)
+			end
+		end))
+	end
+end))
+
+task.spawn(function()
+	while Hub.Running do
+		task.wait(2)
+		if finderWin.Visible then pcall(refreshFinder) end
 	end
 end)
 
 ---------------------------------------------------------------------
--- STATUS ROLE & UNLOAD
+-- PENGISIAN MENU SESUAI TAB
+---------------------------------------------------------------------
+addSectionHeader("Main", "Utama", 10, "All")
+addToggle("Main", "Auto Kill (FFA)", "Serang semua musuh tanpa batas jarak", "AutoKill", 10.2, nil, "FPS")
+addToggle("Main", "Auto Shoot (FFA)", "Bidik & tembak otomatis semua musuh", "FpsShoot", 10.4, nil, "FPS")
+addToggle("Main", "Auto Main Lagi", "Otomatis main lagi / spawn saat mati", "AutoReplay", 10.55, nil, "All")
+addToggle("Main", "Enemy ESP", "Tampilkan karakter (box, nama, HP) & lokasi (jarak, tracer)", "EnemyESP", 10.5, function(on)
+	State.EnemyCharESP = on
+	State.EnemyLocESP = on
+end, "All")
+addToggle("Main", "Auto Hide / Morph", "Otomatis berubah wujud / sembunyi", "AutoHide", 10.6, nil, "HideSeek")
+addToggle("Main", "Auto Shrink", "Otomatis menyusut saat sembunyi", "AutoShrink", 10.7, nil, "HideSeek1")
+addToggle("Main", "Auto Detect", "Arahkan pandangan ke target terdekat", "AutoDetect", 10.8, nil, "HideSeek")
+addToggle("Main", "Auto Kill Hider", "Otomatis serang/eliminasi pemain yang bersembunyi", "AutoKillHider", 10.82, nil, "HideSeek")
+addToggle("Main", "Auto Safe Spot", "Otomatis cari & pindah ke tempat aman saat ada pencari", "AutoSafeSpot", 10.84, nil, "HideSeek")
+addToggle("Main", "Auto Coin", "Ambil koin di sekitar map otomatis", "AutoCoin", 10.9, nil, "Murder")
+addToggle("Main", "Auto Kill Murderer", "Otomatis serang/eliminasi Murderer / pembunuh", "AutoKillMurder", 10.92, nil, "Murder")
+addToggle("Main", "Auto Grab Gun", "Otomatis ambil senjata jatuh / pistol", "AutoGrabGun", 10.94, nil, "Murder")
+addToggle("Main", "Auto Shoot Murder", "Otomatis bidik & tembak Murderer saat memegang senjata", "AutoSheriffShoot", 10.96, nil, "Murder")
+addToggle("Main", "Auto Dodge Knife", "Otomatis menghindar saat pisau/pembunuh mendekat", "AutoDodgeKnife", 10.98, nil, "Murder")
+
+addToggle("Main", "Auto Steal Egg", "Otomatis mencuri/mengambil telur", "AutoStealEgg", 11, nil, "DinoEgg")
+addToggle("Main", "Auto Place Egg in Pen", "Otomatis menaruh telur ke kandang", "AutoPlaceEggInPen", 12, nil, "DinoEgg")
+addToggle("Main", "Auto Steal from Other Players", "Otomatis mencuri telur dari pemain lain", "AutoStealFromPlayers", 13, nil, "DinoEgg")
+addToggle("Main", "Auto Hatch Egg", "Otomatis menetaskan telur", "AutoHatchEggs", 14, nil, "DinoEgg")
+addToggle("Main", "Egg Finder", "Buka daftar target telur & tombol aksi", "FruitESP", 15, function(on)
+	finderWin.Visible = on
+	if on then pcall(refreshFinder) end
+end, "DinoEgg")
+
+addSectionHeader("Features", "Murderer / 100% Pembunuh", 19.4, "Murder")
+addToggle("Features", "Auto Coin", "Ambil koin di sekitar map otomatis", "AutoCoin", 19.41, nil, "Murder")
+addToggle("Features", "Auto Kill Murderer", "Otomatis serang/eliminasi Murderer / pembunuh", "AutoKillMurder", 19.42, nil, "Murder")
+addToggle("Features", "Auto Grab Gun", "Otomatis ambil senjata jatuh / pistol", "AutoGrabGun", 19.43, nil, "Murder")
+addToggle("Features", "Auto Shoot Murder", "Otomatis bidik & tembak Murderer saat memegang senjata", "AutoSheriffShoot", 19.44, nil, "Murder")
+addToggle("Features", "Auto Dodge Knife", "Otomatis menghindar saat pisau/pembunuh mendekat", "AutoDodgeKnife", 19.45, nil, "Murder")
+
+addSectionHeader("Features", "One Tap / FPS & Cop", 19.5, "FPS")
+addToggle("Features", "Auto Kill (FFA)", "Serang semua musuh tanpa batas jarak", "AutoKill", 19.6, nil, "FPS")
+addToggle("Features", "Auto Shoot (FFA)", "Bidik & tembak otomatis semua musuh", "FpsShoot", 19.7, nil, "FPS")
+addToggle("Features", "Enemy ESP", "Tampilkan karakter (box, nama, HP) & lokasi (jarak, tracer)", "EnemyESP", 19.8, function(on)
+	State.EnemyCharESP = on
+	State.EnemyLocESP = on
+end, "All")
+
+addSectionHeader("Features", "Hide & Seek / Shrink", 19.81, "HideSeek")
+addToggle("Features", "Auto Hide / Morph", "Otomatis berubah wujud / sembunyi", "AutoHide", 19.82, nil, "HideSeek")
+addToggle("Features", "Auto Shrink", "Otomatis menyusut saat mode Hide & Seek Shrink", "AutoShrink", 19.83, nil, "HideSeek1")
+addToggle("Features", "Auto Detect", "Arahkan pandangan ke target terdekat", "AutoDetect", 19.84, nil, "HideSeek")
+addToggle("Features", "Auto Kill Hider", "Otomatis serang/eliminasi pemain yang bersembunyi", "AutoKillHider", 19.85, nil, "HideSeek")
+addToggle("Features", "Auto Safe Spot", "Otomatis cari & pindah ke tempat aman saat ada pencari", "AutoSafeSpot", 19.86, nil, "HideSeek")
+
+addSectionHeader("Features", "Steal Dino & Egg", 19.85, "DinoEgg")
+addToggle("Features", "Auto Steal Egg / Dino", "Otomatis mencuri/mengambil telur & dino", "AutoStealEgg", 19.86, nil, "DinoEgg")
+addToggle("Features", "Auto Steal from Other Players", "Otomatis mencuri telur/dino pemain lain", "AutoStealFromPlayers", 19.87, nil, "DinoEgg")
+addToggle("Features", "Egg Finder", "Buka daftar target telur & dino", "FruitESP", 19.88, function(on)
+	finderWin.Visible = on
+	if on then pcall(refreshFinder) end
+end, "DinoEgg")
+
+addSectionHeader("Features", "Training, Event & Pen", 20)
+addToggle("Features", "Auto Training Treadmill", "Otomatis latihan di treadmill", "AutoTrainingTreadmill", 21, nil, "DinoEgg")
+addToggle("Features", "Auto Upgrade Treadmill", "Otomatis meningkatkan treadmill", "AutoUpgradeTreadmill", 22, nil, "DinoEgg")
+addToggle("Features", "Auto Christmas Event", "Otomatis memicu event Natal/Christmas", "AutoChristmasEvent", 23, nil, "DinoEgg")
+addToggle("Features", "Auto Buy Christmas Event", "Otomatis membeli item event Natal", "AutoBuyChristmasEvent", 24, nil, "DinoEgg")
+addToggle("Features", "Auto Buy Trail", "Otomatis membeli trail", "AutoBuyTrail", 25, nil, "DinoEgg")
+addToggle("Features", "Auto Upgrade Pen", "Otomatis meningkatkan kandang/pen", "AutoUpgradePen", 26, nil, "DinoEgg")
+addToggle("Features", "Auto Claim Index", "Otomatis klaim hadiah index", "AutoClaimIndex", 27, nil, "DinoEgg")
+addToggle("Features", "Auto Steal Index", "Otomatis mencuri/memicu aksi index", "AutoStealIndex", 28, nil, "DinoEgg")
+addToggle("Features", "Auto Claim Game Rewards", "Otomatis klaim reward/hadiah game", "AutoClaimGameRewards", 29, nil, "DinoEgg")
+
+addSectionHeader("Utility", "Sistem & Suara", 30)
+addToggle("Utility", "Sound Loop (5s)", "ID 106696662444015, volume keras", "LoopSound", 31)
+addToggle("Utility", "Auto Main Lagi", "Otomatis main lagi / spawn saat mati", "AutoReplay", 31.5, nil, "All")
+addToggle("Utility", "Live Chat", "Tampilkan notifikasi pesan chat pemain secara real-time", "LiveChat", 31.7, nil, "All")
+addToggle("Utility", "Anti AFK", "Cegah kick karena idle", "AntiAFK", 32)
+track(LP.Idled:Connect(function()
+	if not State.AntiAFK or not VIM then return end
+	pcall(function()
+		VIM:SendMouseButtonEvent(0, 0, 1, true, game, 0)
+		task.wait(0.05)
+		VIM:SendMouseButtonEvent(0, 0, 1, false, game, 0)
+	end)
+end))
+
+
+---------------------------------------------------------------------
+-- ENEMY ESP (1. KARAKTER & 2. LOKASI - GAYA 696488)
+---------------------------------------------------------------------
+local espHolder = N("Frame", {
+	Name = "VerxEnemyESP", Size = UDim2.fromScale(1, 1),
+	BackgroundTransparency = 1, ZIndex = 50,
+}, gui)
+local espEntries = {}
+
+local function clearESP()
+	for key, entry in pairs(espEntries) do
+		pcall(function() entry.frame:Destroy() end)
+		pcall(function() entry.locGroup:Destroy() end)
+		espEntries[key] = nil
+	end
+end
+
+local function ensureESP(key, displayName)
+	if espEntries[key] then
+		espEntries[key].nameLbl.Text = displayName
+		return espEntries[key]
+	end
+	local bCol = Color3.fromRGB(242, 112, 96)
+
+	local f = N("Frame", {
+		Name = tostring(key) .. "_CharESP", BackgroundTransparency = 1, Visible = false, ZIndex = 20,
+	}, espHolder)
+
+	local nameLbl = N("TextLabel", {
+		Size = UDim2.new(1, 60, 0, 15), AnchorPoint = Vector2.new(0.5, 1),
+		Position = UDim2.new(0.5, 0, 0, -4), BackgroundTransparency = 1,
+		Text = displayName, Font = Enum.Font.GothamBold, TextSize = 11,
+		TextColor3 = bCol, ZIndex = 22,
+	}, f)
+
+	N("Frame", { Size = UDim2.fromOffset(10, 2), Position = UDim2.fromOffset(0, 0), BackgroundColor3 = bCol, BorderSizePixel = 0, ZIndex = 21 }, f)
+	N("Frame", { Size = UDim2.fromOffset(2, 10), Position = UDim2.fromOffset(0, 0), BackgroundColor3 = bCol, BorderSizePixel = 0, ZIndex = 21 }, f)
+	N("Frame", { Size = UDim2.fromOffset(10, 2), Position = UDim2.new(1, -10, 0, 0), BackgroundColor3 = bCol, BorderSizePixel = 0, ZIndex = 21 }, f)
+	N("Frame", { Size = UDim2.fromOffset(2, 10), Position = UDim2.new(1, -2, 0, 0), BackgroundColor3 = bCol, BorderSizePixel = 0, ZIndex = 21 }, f)
+	N("Frame", { Size = UDim2.fromOffset(10, 2), Position = UDim2.new(0, 0, 1, -2), BackgroundColor3 = bCol, BorderSizePixel = 0, ZIndex = 21 }, f)
+	N("Frame", { Size = UDim2.fromOffset(2, 10), Position = UDim2.new(0, 0, 1, -10), BackgroundColor3 = bCol, BorderSizePixel = 0, ZIndex = 21 }, f)
+	N("Frame", { Size = UDim2.fromOffset(10, 2), Position = UDim2.new(1, -10, 1, -2), BackgroundColor3 = bCol, BorderSizePixel = 0, ZIndex = 21 }, f)
+	N("Frame", { Size = UDim2.fromOffset(2, 10), Position = UDim2.new(1, -2, 1, -10), BackgroundColor3 = bCol, BorderSizePixel = 0, ZIndex = 21 }, f)
+
+	local hpBg = N("Frame", {
+		Size = UDim2.fromOffset(3, 1), Position = UDim2.fromOffset(-8, 0),
+		BackgroundColor3 = Color3.fromRGB(22, 24, 30), BorderSizePixel = 0, ZIndex = 21,
+	}, f)
+	local hpFill = N("Frame", {
+		Size = UDim2.fromScale(1, 1), AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1),
+		BackgroundColor3 = bCol, BorderSizePixel = 0, ZIndex = 22,
+	}, hpBg)
+	local hpNumLbl = N("TextLabel", {
+		Size = UDim2.fromOffset(28, 14), AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.fromOffset(-12, 0), BackgroundTransparency = 1,
+		Text = "100", Font = Enum.Font.GothamBold, TextSize = 11,
+		TextColor3 = Color3.fromRGB(242, 246, 255), TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 22,
+	}, f)
+
+	local locGroup = N("Frame", {
+		Name = tostring(key) .. "_LocESP", Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1, Visible = false, ZIndex = 20,
+	}, espHolder)
+
+	local distLbl = N("TextLabel", {
+		Size = UDim2.fromOffset(70, 15), AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.fromOffset(0, 0), BackgroundTransparency = 1,
+		Text = "0m", Font = Enum.Font.GothamBold, TextSize = 11,
+		TextColor3 = Color3.fromRGB(242, 246, 255), ZIndex = 22,
+	}, locGroup)
+
+	local tracer = N("Frame", {
+		Size = UDim2.fromOffset(2, 10), AnchorPoint = Vector2.new(0.5, 0),
+		BackgroundColor3 = bCol, BorderSizePixel = 0, Visible = false, ZIndex = 20,
+	}, locGroup)
+
+	local entry = {
+		frame = f, nameLbl = nameLbl, hpBg = hpBg, hpFill = hpFill, hpNumLbl = hpNumLbl,
+		locGroup = locGroup, distLbl = distLbl, tracer = tracer, seen = true,
+	}
+	espEntries[key] = entry
+	return entry
+end
+
+local function collectEspTargets()
+	local list = {}
+	local seenModels = {}
+	if LP.Character then seenModels[LP.Character] = true end
+
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= LP and p.Character then
+			local ch = p.Character
+			local hum = ch:FindFirstChildOfClass("Humanoid")
+			local root = ch:FindFirstChild("HumanoidRootPart") or ch:FindFirstChild("UpperTorso") or ch:FindFirstChild("Torso") or ch.PrimaryPart or ch:FindFirstChildWhichIsA("BasePart", true)
+			if root and (not hum or hum.Health > 0) then
+				seenModels[ch] = true
+				list[#list + 1] = {
+					key = p,
+					name = p.DisplayName ~= "" and p.DisplayName or p.Name,
+					char = ch,
+					root = root,
+					hum = hum,
+				}
+			end
+		end
+	end
+
+	for _, obj in ipairs(Workspace:GetDescendants()) do
+		if obj:IsA("Humanoid") and obj.Health > 0 then
+			local model = obj.Parent
+			if model and model:IsA("Model") and not seenModels[model] and not Players:GetPlayerFromCharacter(model) then
+				local root = model:FindFirstChild("HumanoidRootPart") or model:FindFirstChild("UpperTorso") or model:FindFirstChild("Torso") or model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart", true)
+				if root then
+					seenModels[model] = true
+					list[#list + 1] = {
+						key = model,
+						name = model.Name,
+						char = model,
+						root = root,
+						hum = obj,
+					}
+				end
+			end
+		end
+	end
+
+	return list
+end
+
+track(RunService.RenderStepped:Connect(function()
+	local showChar = Hub.Running and State.EnemyESP
+	local showLoc = Hub.Running and State.EnemyESP
+
+	if not showChar and not showLoc then
+		for _, entry in pairs(espEntries) do
+			entry.frame.Visible = false
+			entry.locGroup.Visible = false
+			entry.tracer.Visible = false
+		end
+		return
+	end
+
+	local cam = Workspace.CurrentCamera
+	if not cam then return end
+
+	for _, entry in pairs(espEntries) do
+		entry.seen = false
+	end
+
+	local targets = collectEspTargets()
+	for _, t in ipairs(targets) do
+		local entry = ensureESP(t.key, t.name)
+		entry.seen = true
+		local tr = t.root
+		local h = t.hum
+		local char = t.char
+		local headPart = char and (char:FindFirstChild("Head") or char:FindFirstChild("UpperTorso") or tr)
+		local topWorld = (headPart and headPart.Position or tr.Position) + Vector3.new(0, 1.15, 0)
+		local botWorld = tr.Position - Vector3.new(0, 2.8, 0)
+		local topScr, topVis = cam:WorldToViewportPoint(topWorld)
+		local botScr, botVis = cam:WorldToViewportPoint(botWorld)
+		local pos, onScreen = cam:WorldToViewportPoint(tr.Position)
+
+		if (onScreen or topVis or botVis) and pos.Z > 0 then
+			local rawH = math.abs(botScr.Y - topScr.Y)
+			local hBox = math.clamp(rawH > 12 and rawH or (1200 / math.max(pos.Z, 4)), 28, 190)
+			local w = math.clamp(hBox * 0.64, 20, 128)
+			local centerY = (rawH > 12) and ((topScr.Y + botScr.Y) * 0.5) or pos.Y
+			local boxX = pos.X - w / 2
+			local boxY = centerY - hBox / 2
+			local boxBottomY = boxY + hBox
+
+			if showChar then
+				entry.frame.Size = UDim2.fromOffset(w, hBox)
+				entry.frame.Position = UDim2.fromOffset(boxX, boxY)
+				entry.frame.Visible = true
+
+				entry.hpBg.Size = UDim2.fromOffset(3, hBox)
+				local curHp = h and math.max(0, math.floor(h.Health + 0.5)) or 100
+				local maxHp = h and math.max(h.MaxHealth, 1) or 100
+				local ratio = math.clamp(curHp / maxHp, 0, 1)
+				entry.hpFill.Size = UDim2.fromScale(1, ratio)
+				entry.hpNumLbl.Text = tostring(curHp)
+				entry.hpNumLbl.Position = UDim2.fromOffset(-12, math.clamp(hBox * 0.72, 12, math.max(12, hBox - 6)))
+			else
+				entry.frame.Visible = false
+			end
+
+			if showLoc then
+				entry.locGroup.Visible = true
+				local distMeters = metersTo(tr.Position)
+				entry.distLbl.Text = tostring(distMeters) .. "m"
+				entry.distLbl.Position = UDim2.fromOffset(pos.X, boxBottomY + 4)
+
+				local tracerStartY = boxBottomY + 21
+				local endY = cam.ViewportSize.Y - 8
+				local len = math.max(endY - tracerStartY, 0)
+				entry.tracer.Position = UDim2.fromOffset(pos.X, tracerStartY)
+				entry.tracer.Size = UDim2.fromOffset(2, len)
+				entry.tracer.Visible = len > 4
+			else
+				entry.locGroup.Visible = false
+				entry.tracer.Visible = false
+			end
+		else
+			entry.frame.Visible = false
+			entry.locGroup.Visible = false
+			entry.tracer.Visible = false
+		end
+	end
+
+	for key, entry in pairs(espEntries) do
+		if not entry.seen then
+			entry.frame.Visible = false
+			entry.locGroup.Visible = false
+			entry.tracer.Visible = false
+		end
+	end
+end))
+
+---------------------------------------------------------------------
+-- LOOP EKSEKUSI (HANYA JALAN SAAT TOGGLE AKTIF)
 ---------------------------------------------------------------------
 task.spawn(function()
 	while Hub.Running do
-		task.wait(1.5)
+		task.wait((State.AutoKill or State.FpsShoot) and 0.25 or 0.9)
+		if not alive(LP) then continue end
 		pcall(function()
-			local r = myRole()
-			pcall(renderRoleBtn)
-			if (State.AutoHide or State.AutoDetect or State.AutoKill) and not roundActive() then
-				setStatus("Menunggu ronde dimulai (lobby)...")
-			elseif r == nil and not (State.AutoHide and Hide.spot) then
-				setStatus("Role belum terdeteksi — tap tombol Role untuk set manual.")
-			elseif not State.AutoHide and not State.AutoKill then
-				setStatus("Role: " .. roleName(r))
+			local r = rootOf(LP)
+			if not r then return end
+
+			if State.AutoKill or State.FpsShoot then
+				local cam = Workspace.CurrentCamera
+				local curR = rootOf(LP)
+				local ch = LP.Character
+				local aimPos = nil
+				local targetRoot = nil
+				local targetPart = nil
+				local targetChar = nil
+
+				-- 1. Cek jika ada pemain yang menembak / mengarah ke LP
+				local shooterTarget = nil
+				for _, p in ipairs(Players:GetPlayers()) do
+					if p ~= LP and not isDown(p) and rootOf(p) and isPlayerTargetingOrShootingLP(p) then
+						shooterTarget = p
+						break
+					end
+				end
+
+				-- 2. Jika ada yang nembak LP, alihkan fokus ke penembak tersebut
+				if shooterTarget then
+					Hub.LockedCombatTarget = shooterTarget
+				else
+					-- Jika target terkunci sudah mati / keluar / tidak valid, reset agar lanjut ke player lain
+					local curLock = Hub.LockedCombatTarget
+					if curLock and (not curLock.Parent or not curLock.Character or isDown(curLock) or not rootOf(curLock)) then
+						Hub.LockedCombatTarget = nil
+						curLock = nil
+					end
+					-- Jika belum ada target terkunci, pilih 1 Player tanpa batas jarak
+					if not curLock then
+						for _, p in ipairs(Players:GetPlayers()) do
+							if p ~= LP and not isDown(p) and rootOf(p) then
+								Hub.LockedCombatTarget = p
+								break
+							end
+						end
+					end
+				end
+
+				local chosenPlayer = Hub.LockedCombatTarget
+				if chosenPlayer and chosenPlayer.Character and not isDown(chosenPlayer) then
+					targetChar = chosenPlayer.Character
+					targetRoot = rootOf(chosenPlayer)
+					targetPart = getBodyPartOf(chosenPlayer) or targetRoot
+					aimPos = getBodyAimPos(chosenPlayer) or (targetPart and targetPart.Position) or (targetRoot and targetRoot.Position)
+				else
+					Hub.LockedCombatTarget = nil
+					for _, obj in ipairs(Workspace:GetDescendants()) do
+						if obj:IsA("Humanoid") and obj.Health > 0 then
+							local m = obj.Parent
+							if m and m:IsA("Model") and m ~= LP.Character and not Players:GetPlayerFromCharacter(m) then
+								local rt = m:FindFirstChild("HumanoidRootPart") or m:FindFirstChild("UpperTorso") or m:FindFirstChild("Torso") or m.PrimaryPart
+								local bp = m:FindFirstChild("UpperTorso") or m:FindFirstChild("Torso") or rt
+								if rt and bp then
+									targetChar = m
+									targetRoot = rt
+									targetPart = bp
+									aimPos = bp.Position
+									break
+								end
+							end
+						end
+					end
+				end
+
+				if aimPos and targetRoot then
+					local tool = getTool()
+
+					if State.AutoKill then
+						local backDir = -targetRoot.CFrame.LookVector
+						local posVec = Vector3.new(aimPos.X + backDir.X * 2.5, aimPos.Y, aimPos.Z + backDir.Z * 2.5)
+						local atkCF = CFrame.lookAt(posVec, aimPos)
+						if ch then
+							ch:PivotTo(atkCF)
+						elseif curR then
+							tpTo(atkCF)
+						end
+						local nowR = rootOf(LP)
+						if firetouchinterest and nowR and targetChar then
+							for _, bp in ipairs(targetChar:GetChildren()) do
+								if bp:IsA("BasePart") then
+									pcall(firetouchinterest, nowR, bp, 0)
+									pcall(firetouchinterest, nowR, bp, 1)
+								end
+							end
+						end
+					end
+
+					if cam then
+						pcall(function()
+							cam.CFrame = CFrame.lookAt(cam.CFrame.Position, aimPos)
+						end)
+					end
+
+					if State.FpsShoot or State.AutoKill then
+						if tool then
+							pcall(function() tool:Activate() end)
+						end
+						pcall(clickTembakButton)
+					end
+				end
+			end
+
+			if State.AutoReplay then
+				if not alive(LP) then
+					pcall(clickReplayOrPlayAgain)
+					pcall(tpRespawn)
+				else
+					pcall(clickReplayOrPlayAgain)
+				end
+			end
+
+			if (not Hub.IsMurder) and (Hub.IsHideSeek1 or Hub.IsHideSeek2 or Hub.IsHideSeekMorph) then
+				if State.AutoSafeSpot then
+					local seeker, seekerDist = findNearestSeeker()
+					if seeker and seekerDist < 45 then
+						if State.AutoHide then
+							clickButtonsMatching({ "hide", "sembunyi", "morph", "berubah", "transform", "shrink", "menyusut" })
+						end
+						local safeCF = findSafeHideSpot(seeker)
+						if safeCF then
+							setStatus("Safe Spot: menjauh dari " .. (seeker.DisplayName ~= "" and seeker.DisplayName or seeker.Name))
+							tpTo(safeCF)
+						end
+					end
+				elseif State.AutoHide then
+					clickButtonsMatching({ "hide", "sembunyi", "morph", "berubah", "transform", "shrink", "menyusut" })
+				end
+
+				if State.AutoKillHider then
+					local curLockHider = Hub.LockedHiderTarget
+					if curLockHider and (not curLockHider.Parent or not curLockHider.Character or isDown(curLockHider) or not rootOf(curLockHider)) then
+						Hub.LockedHiderTarget = nil
+						curLockHider = nil
+					end
+					if not curLockHider then
+						for _, p in ipairs(Players:GetPlayers()) do
+							if p ~= LP and not isDown(p) and rootOf(p) then
+								Hub.LockedHiderTarget = p
+								curLockHider = p
+								break
+							end
+						end
+					end
+					local targetHider = curLockHider
+					if targetHider and targetHider.Character then
+						local hRoot = rootOf(targetHider)
+						local hAim = getBodyAimPos(targetHider) or (hRoot and hRoot.Position)
+						if hRoot and hAim then
+							setStatus("Kill Hider: " .. (targetHider.DisplayName ~= "" and targetHider.DisplayName or targetHider.Name))
+							local backDir = -hRoot.CFrame.LookVector
+							local atkPos = Vector3.new(hAim.X + backDir.X * 2.4, hAim.Y, hAim.Z + backDir.Z * 2.4)
+							local atkCF = CFrame.lookAt(atkPos, hAim)
+							if LP.Character then
+								for _, part in ipairs(LP.Character:GetDescendants()) do
+									if part:IsA("BasePart") then
+										part.Anchored = false
+										part.AssemblyLinearVelocity = Vector3.zero
+										part.AssemblyAngularVelocity = Vector3.zero
+									end
+								end
+								LP.Character:PivotTo(atkCF)
+							elseif r then
+								r.Anchored = false
+								r.AssemblyLinearVelocity = Vector3.zero
+								r.CFrame = atkCF
+							end
+							local curRootNow = rootOf(LP)
+							if firetouchinterest and curRootNow and targetHider.Character then
+								for _, bp in ipairs(targetHider.Character:GetChildren()) do
+									if bp:IsA("BasePart") then
+										pcall(firetouchinterest, curRootNow, bp, 0)
+										pcall(firetouchinterest, curRootNow, bp, 1)
+									end
+								end
+							end
+							local activeTool = getTool()
+							if activeTool then
+								pcall(function() activeTool:Activate() end)
+								for _, rem in ipairs(activeTool:GetDescendants()) do
+									if rem:IsA("RemoteEvent") then
+										pcall(function() rem:FireServer(hAim, hRoot) end)
+										pcall(function() rem:FireServer(hAim) end)
+									elseif rem:IsA("RemoteFunction") then
+										pcall(function() rem:InvokeServer(hAim, hRoot) end)
+									end
+								end
+							end
+							pcall(clickTembakButton)
+						end
+					end
+				end
+				if State.AutoShrink then
+					clickButtonsMatching({ "shrink", "menyusut", "small", "kecil", "mini" })
+				end
+				if State.AutoDetect then
+					local cam = Workspace.CurrentCamera
+					local targets = sortByDistance((function()
+						local out = {}
+						for _, p in ipairs(Players:GetPlayers()) do
+							if p ~= LP and not isDown(p) and rootOf(p) then
+								out[#out + 1] = p
+							end
+						end
+						return out
+					end)())
+					local nearest = targets[1]
+					if nearest and cam then
+						local nr = rootOf(nearest)
+						if nr then
+							cam.CFrame = CFrame.lookAt(cam.CFrame.Position, nr.Position)
+						end
+					end
+				end
+			end
+
+			if State.AutoCoin then
+				for _, d in ipairs(Workspace:GetDescendants()) do
+					if d:IsA("BasePart") and not inPlayerChar(d) and matchAny(d.Name, { "coin", "koin", "gem", "money" }) then
+						if firetouchinterest then
+							pcall(firetouchinterest, r, d, 0)
+							pcall(firetouchinterest, r, d, 1)
+						end
+						firePromptNear(d.Position, 8)
+					end
+				end
+			end
+
+			if State.AutoGrabGun then
+				local gunPart = findDroppedGun()
+				if gunPart and gunPart.Parent then
+					setStatus("Auto Grab Gun")
+					tpTo(gunPart.CFrame + Vector3.new(0, 1.5, 0))
+					if firetouchinterest and rootOf(LP) then
+						pcall(firetouchinterest, rootOf(LP), gunPart, 0)
+						pcall(firetouchinterest, rootOf(LP), gunPart, 1)
+					end
+					firePromptNear(gunPart.Position, 10)
+				end
+			end
+
+			if State.AutoDodgeKnife then
+				for _, p in ipairs(Players:GetPlayers()) do
+					if p ~= LP and not isDown(p) and (isMurdererPlayer(p) or isPlayerTargetingOrShootingLP(p)) then
+						local pr = rootOf(p)
+						local curRNow = rootOf(LP)
+						if pr and curRNow and (pr.Position - curRNow.Position).Magnitude < 28 then
+							local safeCF = findSafeHideSpot(p)
+							if safeCF then
+								setStatus("Dodge Knife: menghindar")
+								tpTo(safeCF)
+								break
+							end
+						end
+					end
+				end
+			end
+
+			if State.AutoKillMurder or State.AutoSheriffShoot then
+				local murdererTarget = nil
+				for _, p in ipairs(Players:GetPlayers()) do
+					if p ~= LP and not isDown(p) and isMurdererPlayer(p) then
+						murdererTarget = p
+						break
+					end
+				end
+				if not murdererTarget and Hub.IsMurder then
+					for _, p in ipairs(Players:GetPlayers()) do
+						if p ~= LP and not isDown(p) and rootOf(p) then
+							murdererTarget = p
+							break
+						end
+					end
+				end
+				if murdererTarget and murdererTarget.Character then
+					local mRoot = rootOf(murdererTarget)
+					local mAim = getBodyAimPos(murdererTarget) or (mRoot and mRoot.Position)
+					local cam = Workspace.CurrentCamera
+					local tool = getTool()
+					if mRoot and mAim then
+						if State.AutoKillMurder then
+							setStatus("Kill Murderer: " .. (murdererTarget.DisplayName ~= "" and murdererTarget.DisplayName or murdererTarget.Name))
+							local backDir = -mRoot.CFrame.LookVector
+							local atkPos = Vector3.new(mAim.X + backDir.X * 2.2, mAim.Y, mAim.Z + backDir.Z * 2.2)
+							local atkCF = CFrame.lookAt(atkPos, mAim)
+							if LP.Character then
+								for _, part in ipairs(LP.Character:GetDescendants()) do
+									if part:IsA("BasePart") then
+										part.Anchored = false
+										part.AssemblyLinearVelocity = Vector3.zero
+										part.AssemblyAngularVelocity = Vector3.zero
+									end
+								end
+								LP.Character:PivotTo(atkCF)
+							elseif rootOf(LP) then
+								rootOf(LP).Anchored = false
+								rootOf(LP).AssemblyLinearVelocity = Vector3.zero
+								rootOf(LP).CFrame = atkCF
+							end
+							local curRNow = rootOf(LP)
+							if firetouchinterest and curRNow then
+								for _, bp in ipairs(murdererTarget.Character:GetChildren()) do
+									if bp:IsA("BasePart") then
+										pcall(firetouchinterest, curRNow, bp, 0)
+										pcall(firetouchinterest, curRNow, bp, 1)
+									end
+								end
+							end
+						end
+						if cam then
+							pcall(function() cam.CFrame = CFrame.lookAt(cam.CFrame.Position, mAim) end)
+						end
+						if tool then
+							pcall(function() tool:Activate() end)
+							for _, rem in ipairs(tool:GetDescendants()) do
+								if rem:IsA("RemoteEvent") then
+									pcall(function() rem:FireServer(mAim, mRoot) end)
+									pcall(function() rem:FireServer(mAim) end)
+									pcall(function() rem:FireServer(mRoot) end)
+								elseif rem:IsA("RemoteFunction") then
+									pcall(function() rem:InvokeServer(mAim, mRoot) end)
+									pcall(function() rem:InvokeServer(mAim) end)
+								end
+							end
+						end
+						pcall(clickTembakButton)
+					end
+				end
+			end
+
+			if State.AutoStealEgg then
+				local items = findEggsOrFruits()
+				if items[1] and items[1].part and items[1].part.Parent then
+					setStatus("Auto Steal Egg: " .. items[1].inst.Name)
+					tpTo(items[1].part.CFrame + Vector3.new(0, 2, 0))
+					firePromptNear(items[1].part.Position, 14)
+				end
+			end
+
+			if State.AutoStealFromPlayers then
+				local pEggs = findOtherPlayerEggs()
+				if pEggs[1] and pEggs[1].part and pEggs[1].part.Parent then
+					setStatus("Steal Player: " .. pEggs[1].player.DisplayName)
+					tpTo(pEggs[1].part.CFrame + Vector3.new(0, 2, 0))
+					firePromptNear(pEggs[1].part.Position, 14)
+				end
+			end
+
+			if State.AutoPlaceEggInPen then
+				clickButtonsMatching({ "place egg", "put egg", "taruh telur", "tempatkan telur" })
+				if RespawnCF then firePromptNear(RespawnCF.Position, 18) end
+			end
+
+			if State.AutoTrainingTreadmill then
+				clickButtonsMatching({ "treadmill", "train", "latihan", "lari" })
+			end
+			if State.AutoUpgradeTreadmill then
+				clickButtonsMatching({ "upgrade treadmill", "tingkatkan treadmill", "tingkatkan", "upgrade speed", "upgrade" })
+			end
+			if State.AutoChristmasEvent then
+				clickButtonsMatching({ "christmas", "natal", "xmas", "event", "acara" })
+			end
+			if State.AutoBuyChristmasEvent then
+				clickButtonsMatching({ "buy", "beli", "christmas", "natal", "xmas", "paket" })
+			end
+			if State.AutoBuyTrail then
+				clickButtonsMatching({ "trail", "jejak", "buy trail", "beli trail" })
+			end
+			if State.AutoHatchEggs then
+				clickButtonsMatching({ "hatch", "tetaskan" })
+			end
+			if State.AutoUpgradePen then
+				clickButtonsMatching({ "upgrade pen", "tingkatkan kandang", "upgrade kandang", "upgrade" })
+			end
+			if State.AutoClaimIndex then
+				clickButtonsMatching({ "index", "claim", "klaim", "hadiah" })
+			end
+			if State.AutoStealIndex then
+				clickButtonsMatching({ "steal", "curi", "index" })
+			end
+			if State.AutoClaimGameRewards then
+				clickButtonsMatching({ "claim", "klaim", "reward", "hadiah", "daily", "harian", "spin" })
 			end
 		end)
 	end
 end)
 
-track(Players.PlayerRemoving:Connect(function(p)
-	infoCache[p], stillSince[p], evCache[p], killedUntil[p] = nil, nil, nil, nil
-	if highlights[p] then pcall(function() highlights[p]:Destroy() end) highlights[p] = nil end
-	if pick.p == p then pick.p = nil end
-end))
+refreshView()
+
+
+-- Listener Live Chat pemain
+do
+	local function hookPlayerChat(plr)
+		if plr == LP then return end
+		track(plr.Chatted:Connect(function(msg)
+			if Hub.Running and State.LiveChat and msg and msg ~= "" then
+				local who = (plr.DisplayName ~= "" and plr.DisplayName) or plr.Name
+				Notify({
+					title = "Live Chat",
+					key = "livechat_" .. plr.UserId .. "_" .. tostring(os.clock()),
+					dur = 4,
+					lines = { { "info", who .. ": " .. tostring(msg) } },
+				})
+			end
+		end))
+	end
+	for _, p in ipairs(Players:GetPlayers()) do hookPlayerChat(p) end
+	track(Players.PlayerAdded:Connect(hookPlayerChat))
+end
 
 function Hub.Unload()
 	Hub.Running = false
+	if Hub.LoopSoundObj then pcall(function() Hub.LoopSoundObj:Destroy() end) end
 	for _, c in ipairs(Hub.Conns) do pcall(function() c:Disconnect() end) end
-	clearCharConns()
-	for _, h in pairs(highlights) do pcall(function() h:Destroy() end) end
 	pcall(function() gui:Destroy() end)
 end
 
-Notify({ title = "VERX HUB v5.5", dur = 4, lines = { { "ok", "Siap digunakan" }, { "info", "Jarak aman: " .. safeLabel() } } })
+Notify({ title = "VERX HUB v8.23", dur = 3.5, lines = {
+	{ "ok", "Model GUI sidebar siap digunakan" },
+	{ "info", "Semua fitur diam sampai toggle dinyalakan" },
+} })
