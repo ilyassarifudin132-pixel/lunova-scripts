@@ -20,12 +20,6 @@ local Hub = { Conns = {}, Running = true }
 ENV.__VERX_HUB = Hub
 local function track(c) if c then Hub.Conns[#Hub.Conns + 1] = c end return c end
 
-local function safeCall(fn, ...)
-	if type(fn) ~= "function" then return false, nil end
-	return pcall(fn, ...)
-end
-
-
 ---------------------------------------------------------------------
 -- LAYANAN
 ---------------------------------------------------------------------
@@ -43,9 +37,7 @@ local VIM
 pcall(function() VIM = game:GetService("VirtualInputManager") end)
 
 local LP = Players.LocalPlayer
-if not LP then return end
-local PG = LP:WaitForChild("PlayerGui", 10) or LP:FindFirstChildOfClass("PlayerGui")
-if not PG then return end
+local PG = LP:WaitForChild("PlayerGui")
 
 local CurrentMapName = "Map"
 pcall(function()
@@ -417,7 +409,7 @@ local function findSafeHideSpot(seeker)
 			score += distSeeker * 2.0
 			local rp = RaycastParams.new()
 			rp.FilterType = Enum.RaycastFilterType.Exclude
-			rp.FilterDescendantsInstances = { LP.Character, seeker and seeker.Character }
+			rp.FilterDescendantsInstances = { LP.Character or gui, (seeker and seeker.Character) or gui }
 			local hit = Workspace:Raycast(seekerPos + Vector3.new(0, 1.5, 0), (pos + Vector3.new(0, 1.5, 0)) - (seekerPos + Vector3.new(0, 1.5, 0)), rp)
 			if hit then score += 45 end
 		else
@@ -1246,7 +1238,6 @@ local function refreshView()
 	elseif activeTab == "Teleport" then sectionName = "Pemain & Teleport"
 	elseif activeTab == "Server" then sectionName = "Server & Jaringan"
 	elseif activeTab == "Sistem" then sectionName = "Sistem & Audio"
-	elseif activeTab == "AvaPreview" then sectionName = "AVA PREVIEW"
 	end
 	pageTitleLbl.Text = "VERX HUB"
 	if pageSubLbl then pageSubLbl.Text = sectionName .. "  |  Verx Hub" end
@@ -1255,7 +1246,7 @@ local function refreshView()
 	if modeBadgeIcon then
 		pcall(function() modeBadgeIcon:Destroy() end)
 		local badgeKind = activeTab == "Mode" and "OneTap"
-			or (activeTab == "Visual" or activeTab == "AvaPreview") and "Visual"
+			or activeTab == "Visual" and "Visual"
 			or activeTab == "Teleport" and "Teleport"
 			or activeTab == "Server" and "Server"
 			or activeTab == "Gerak" and "Mount"
@@ -1297,14 +1288,6 @@ local function createTabButton(tabKey, label, order, iconKind)
 	track(b.MouseButton1Click:Connect(function()
 		activeTab = tabKey
 		refreshView()
-		if tabKey == "AvaPreview" and type(refreshAvaPreview) == "function" then
-			task.defer(function()
-				pcall(function()
-					local sel = (type(getSelectedPlayer) == "function" and getSelectedPlayer()) or LP
-					refreshAvaPreview(sel)
-				end)
-			end)
-		end
 	end))
 end
 
@@ -1315,7 +1298,6 @@ createTabButton("Visual", "Visual & ESP", 4, "Visual")
 createTabButton("Teleport", "Pemain & TP", 5, "Teleport")
 createTabButton("Server", "Server & ID", 6, "Server")
 createTabButton("Sistem", "Sistem & Audio", 7, "Sistem")
-createTabButton("AvaPreview", "AVA PREVIEW", 8, "Visual")
 
 track(searchBox:GetPropertyChangedSignal("Text"):Connect(refreshView))
 
@@ -1372,7 +1354,7 @@ local function addToggle(tabName, title, desc, key, order, cb, mode)
 	track(sw.MouseButton1Click:Connect(function()
 		State[key] = not State[key]
 		render(); save()
-		if type(cb) == "function" then safeCall(cb, State[key]) end
+		if cb then pcall(cb, State[key]) end
 	end))
 end
 
@@ -1545,7 +1527,7 @@ local function clickTembakButton()
 					end
 				end
 			end
-			if matched and not isExecutorOrInputGui(d) and d:IsA("GuiButton") then safeCall(fireGuiButton, d) end
+			if matched and not isExecutorOrInputGui(d) then pcall(fireGuiButton, d) end
 		end
 	end
 end
@@ -1863,7 +1845,6 @@ end))
 local OrigLighting = {
 	Brightness = Lighting.Brightness, ClockTime = Lighting.ClockTime,
 	FogEnd = Lighting.FogEnd, FogStart = Lighting.FogStart,
-	FogColor = Lighting.FogColor,
 	GlobalShadows = Lighting.GlobalShadows, OutdoorAmbient = Lighting.OutdoorAmbient,
 	Ambient = Lighting.Ambient,
 }
@@ -1895,7 +1876,7 @@ addToggle("Visual", "Terang Penuh", "FullBright hapus area gelap", "FullBright",
 end, "All")
 addToggle("Visual", "Hilangkan Kabut", "Hapus Fog & Atmosphere", "NoFog", 33.3, function(on)
 	if not on then
-		Lighting.FogEnd = OrigLighting.FogEnd; Lighting.FogStart = OrigLighting.FogStart; Lighting.FogColor = OrigLighting.FogColor or Color3.fromRGB(192, 192, 192)
+		Lighting.FogEnd = OrigLighting.FogEnd; Lighting.FogStart = OrigLighting.FogStart
 		local atm = Lighting:FindFirstChildOfClass("Atmosphere")
 		if atm then pcall(function() atm.Density = 0.395 end) end
 	end
@@ -2293,7 +2274,7 @@ local function notifyPlayerAction(title, plr, extraLines, dur)
 		local disp = (plr.DisplayName and plr.DisplayName ~= "") and plr.DisplayName or plr.Name
 		lines[#lines + 1] = { "ok", disp .. " (@" .. plr.Name .. ") | ID: " .. tostring(plr.UserId) }
 	else
-		lines[#lines + 1] = { "info", tostring(LP.DisplayName or LP.Name) .. " (@" .. tostring(LP.Name) .. ") | ID: " .. tostring(LP.UserId) }
+		lines[#lines + 1] = { "info", LP.DisplayName .. " (@" .. LP.Name .. ") | ID: " .. tostring(LP.UserId) }
 	end
 	for _, ln in ipairs(extraLines or {}) do lines[#lines + 1] = ln end
 	Notify({ title = title, key = "act_" .. lower(title), dur = dur or 4, lines = lines })
@@ -2804,7 +2785,7 @@ local btnSysRespawn = addButton("Sistem", 32.2, "Respawn Karakter Sekarang")
 track(btnSysRespawn.MouseButton1Click:Connect(respawnVerxUser))
 
 track(LP.Idled:Connect(function()
-	if not State.AntiAFK or not VIM or type(VIM.SendMouseButtonEvent) ~= "function" then return end
+	if not State.AntiAFK or not VIM then return end
 	pcall(function()
 		VIM:SendMouseButtonEvent(0, 0, 1, true, game, 0)
 		task.wait(0.05)
@@ -3012,7 +2993,6 @@ track(RunService.RenderStepped:Connect(function()
 	elseif State.CustomFog then
 		applyCustomFog(true)
 		local fogPart = Workspace:FindFirstChild("VerxHubDenseFogPart")
-		local cam = Workspace.CurrentCamera
 		local r = rootOf(LP)
 		local centerPos = (cam and cam.CFrame.Position) or (r and r.Position)
 		if fogPart and centerPos then
@@ -3036,12 +3016,9 @@ track(RunService.RenderStepped:Connect(function()
 	end
 end))
 
-local lastHeavyScan = 0
 task.spawn(function()
 	while Hub.Running do
 		task.wait((State.AutoKill or State.FpsShoot) and 0.25 or 0.9)
-		local canHeavyScan = (os.clock() - lastHeavyScan) >= 1.5
-		if canHeavyScan then lastHeavyScan = os.clock() end
 		if not alive(LP) then continue end
 		pcall(function()
 			local r = rootOf(LP)
@@ -3065,21 +3042,21 @@ task.spawn(function()
 					end
 				end
 			end
-			if State.AutoCoin and canHeavyScan then
+			if State.AutoCoin then
 				for _, d in ipairs(Workspace:GetDescendants()) do
 					if d:IsA("BasePart") and not inPlayerChar(d) and matchAny(d.Name, { "coin", "koin", "gem", "money" }) then
 						if firetouchinterest then pcall(firetouchinterest, r, d, 0); pcall(firetouchinterest, r, d, 1) end
 					end
 				end
 			end
-			if State.AutoGrabGun and canHeavyScan and not (Hub.IsObbyTower or Hub.IsMount) then
+			if State.AutoGrabGun and not (Hub.IsObbyTower or Hub.IsMount) then
 				local gunPart = findDroppedGun()
 				if gunPart and gunPart.Parent then
 					tpTo(gunPart.CFrame + Vector3.new(0, 1.5, 0))
 					firePromptNear(gunPart.Position, 10)
 				end
 			end
-			if State.AutoStealEgg and canHeavyScan and not (Hub.IsObbyTower or Hub.IsMount) then
+			if State.AutoStealEgg and not (Hub.IsObbyTower or Hub.IsMount) then
 				local items = findEggsOrFruits()
 				if items[1] and items[1].part and items[1].part.Parent then
 					tpTo(items[1].part.CFrame + Vector3.new(0, 2, 0))
@@ -3090,488 +3067,6 @@ task.spawn(function()
 		end)
 	end
 end)
-
-
----------------------------------------------------------------------
--- TAB AVA PREVIEW (PROFIL, REVIEW OUTFIT & ROBUX, TANGGAL JOIN)
----------------------------------------------------------------------
-local avaPreviewCard = N("Frame", {
-	Name = "AvaPreviewCard",
-	Size = UDim2.new(1, 0, 0, 268),
-	BackgroundColor3 = T.Card,
-	BackgroundTransparency = 0.22,
-	LayoutOrder = 36,
-	ZIndex = 4,
-}, body)
-corner(avaPreviewCard, 12)
-addGlassSheen(avaPreviewCard, 12, 0.76, 0.93, 0.68)
-avaPreviewCard:SetAttribute("Tab", "AvaPreview")
-avaPreviewCard:SetAttribute("SearchKey", "ava preview profil username roblox player review total robux baju outfit pengeluaran tahun ini tanggal bulan tahun join buat akun")
-avaPreviewCard:SetAttribute("Mode", "All")
-
-local avaHeaderBar = N("Frame", {
-	Size = UDim2.new(1, -12, 0, 24),
-	Position = UDim2.fromOffset(6, 6),
-	BackgroundColor3 = T.Sidebar,
-	BackgroundTransparency = 0.25,
-	BorderSizePixel = 0,
-	ZIndex = 5,
-}, avaPreviewCard)
-corner(avaHeaderBar, 8)
-
-local avaTitleLbl = N("TextLabel", {
-	Size = UDim2.new(1, -135, 1, 0),
-	Position = UDim2.fromOffset(8, 0),
-	BackgroundTransparency = 1,
-	Text = "AVA PREVIEW",
-	Font = Enum.Font.GothamBold,
-	TextSize = 11,
-	TextColor3 = T.Text,
-	TextXAlignment = Enum.TextXAlignment.Left,
-	TextTruncate = Enum.TextTruncate.AtEnd,
-	ZIndex = 6,
-}, avaHeaderBar)
-
-local avaCycleBtn = N("TextButton", {
-	Size = UDim2.fromOffset(72, 18),
-	Position = UDim2.new(1, -128, 0.5, -9),
-	BackgroundColor3 = T.SidebarActive,
-	Text = "Ganti Player",
-	Font = Enum.Font.GothamBold,
-	TextSize = 9,
-	TextColor3 = T.Text,
-	ZIndex = 6,
-}, avaHeaderBar)
-corner(avaCycleBtn, 6)
-
-local avaRefreshBtn = N("TextButton", {
-	Size = UDim2.fromOffset(48, 18),
-	Position = UDim2.new(1, -52, 0.5, -9),
-	BackgroundColor3 = T.Off,
-	Text = "Muat Ulang",
-	Font = Enum.Font.GothamBold,
-	TextSize = 9,
-	TextColor3 = T.Text,
-	ZIndex = 6,
-}, avaHeaderBar)
-corner(avaRefreshBtn, 6)
-
-local avaLeftPanel = N("Frame", {
-	Size = UDim2.new(0.42, -8, 0, 226),
-	Position = UDim2.fromOffset(6, 36),
-	BackgroundColor3 = T.Sidebar,
-	BackgroundTransparency = 0.25,
-	BorderSizePixel = 0,
-	ZIndex = 5,
-}, avaPreviewCard)
-corner(avaLeftPanel, 10)
-
-local avaViewport = N("ViewportFrame", {
-	Size = UDim2.new(1, -8, 1, -44),
-	Position = UDim2.fromOffset(4, 4),
-	BackgroundColor3 = Color3.fromRGB(16, 18, 24),
-	BackgroundTransparency = 0.15,
-	BorderSizePixel = 0,
-	CurrentCamera = nil,
-	ZIndex = 6,
-}, avaLeftPanel)
-corner(avaViewport, 8)
-
-local avaVpCam = Instance.new("Camera")
-avaVpCam.Parent = avaViewport
-avaViewport.CurrentCamera = avaVpCam
-
-local avaHeadshotFallback = N("ImageLabel", {
-	Size = UDim2.fromOffset(54, 54),
-	AnchorPoint = Vector2.new(0.5, 0.5),
-	Position = UDim2.fromScale(0.5, 0.5),
-	BackgroundColor3 = T.Card,
-	BackgroundTransparency = 0.2,
-	Image = "",
-	ScaleType = Enum.ScaleType.Crop,
-	Visible = false,
-	ZIndex = 7,
-}, avaViewport)
-corner(avaHeadshotFallback, 99)
-
-local avaProfileTag = N("TextLabel", {
-	Size = UDim2.new(1, -8, 0, 16),
-	Position = UDim2.new(0, 4, 1, -36),
-	BackgroundTransparency = 1,
-	Text = "@" .. tostring(LP.Name),
-	Font = Enum.Font.GothamBold,
-	TextSize = 10,
-	TextColor3 = T.Text,
-	TextXAlignment = Enum.TextXAlignment.Center,
-	TextTruncate = Enum.TextTruncate.AtEnd,
-	ZIndex = 7,
-}, avaLeftPanel)
-
-local avaSubProfileTag = N("TextLabel", {
-	Size = UDim2.new(1, -8, 0, 14),
-	Position = UDim2.new(0, 4, 1, -20),
-	BackgroundTransparency = 1,
-	Text = (LP.DisplayName and LP.DisplayName ~= "" and LP.DisplayName) or LP.Name,
-	Font = Enum.Font.Gotham,
-	TextSize = 9,
-	TextColor3 = T.Muted,
-	TextXAlignment = Enum.TextXAlignment.Center,
-	TextTruncate = Enum.TextTruncate.AtEnd,
-	ZIndex = 7,
-}, avaLeftPanel)
-
-local avaRightScroll = N("ScrollingFrame", {
-	Size = UDim2.new(0.58, -8, 0, 226),
-	Position = UDim2.new(0.42, 2, 0, 36),
-	BackgroundColor3 = T.Sidebar,
-	BackgroundTransparency = 0.25,
-	BorderSizePixel = 0,
-	ScrollBarThickness = 2,
-	CanvasSize = UDim2.new(),
-	AutomaticCanvasSize = Enum.AutomaticSize.Y,
-	ScrollingDirection = Enum.ScrollingDirection.Y,
-	ZIndex = 5,
-}, avaPreviewCard)
-corner(avaRightScroll, 10)
-N("UIPadding", { PaddingLeft = UDim.new(0, 7), PaddingRight = UDim.new(0, 7), PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 6) }, avaRightScroll)
-N("UIListLayout", { Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder }, avaRightScroll)
-
-local function makeAvaInfoBox(order, labelTxt, valueTxt, valColor)
-	local box = N("Frame", {
-		Size = UDim2.new(1, 0, 0, 0),
-		AutomaticSize = Enum.AutomaticSize.Y,
-		BackgroundColor3 = T.Card,
-		BackgroundTransparency = 0.25,
-		BorderSizePixel = 0,
-		LayoutOrder = order,
-		ZIndex = 6,
-	}, avaRightScroll)
-	corner(box, 8)
-	N("UIPadding", { PaddingLeft = UDim.new(0, 7), PaddingRight = UDim.new(0, 7), PaddingTop = UDim.new(0, 5), PaddingBottom = UDim.new(0, 5) }, box)
-	N("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, box)
-
-	N("TextLabel", {
-		Size = UDim2.new(1, 0, 0, 12),
-		BackgroundTransparency = 1,
-		Text = labelTxt,
-		Font = Enum.Font.GothamBold,
-		TextSize = 8,
-		TextColor3 = T.Muted,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		LayoutOrder = 1,
-		ZIndex = 7,
-	}, box)
-
-	local vLbl = N("TextLabel", {
-		Size = UDim2.new(1, 0, 0, 14),
-		AutomaticSize = Enum.AutomaticSize.Y,
-		BackgroundTransparency = 1,
-		Text = valueTxt,
-		Font = Enum.Font.GothamBold,
-		TextSize = 10,
-		TextColor3 = valColor or T.Text,
-		TextWrapped = true,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		LayoutOrder = 2,
-		ZIndex = 7,
-	}, box)
-	return vLbl
-end
-
-local avaUsernameVal = makeAvaInfoBox(1, "PROFIL & USERNAME ROBLOX", "@" .. tostring(LP.Name) .. " (ID: " .. tostring(LP.UserId) .. ")", T.Accent)
-local avaReviewVal = makeAvaInfoBox(2, "REVIEW OUTFIT & ITEM", "Memuat data karakter...", T.Text)
-local avaTotalRobuxVal = makeAvaInfoBox(3, "TOTAL ROBUX (BAJU, OUTFIT, DLL)", "Menghitung estimasi / data katalog...", T.Ok)
-local avaYearSpendVal = makeAvaInfoBox(4, "PENGELUARAN ROBUX TAHUN INI", "Data riwayat pengeluaran akun pribadi / estimasi", T.Muted)
-local avaJoinDateVal = makeAvaInfoBox(5, "TANGGAL - BULAN - TAHUN JOIN ROBLOX", "Memeriksa umur akun...", T.Text)
-
-local avaPreviewCache = {}
-local avaSpinAngle = 0
-local avaCloneModel = nil
-
-local function clearAvaViewportModel()
-	for _, ch in ipairs(avaViewport:GetChildren()) do
-		if ch:IsA("Model") then
-			pcall(function() ch:Destroy() end)
-		end
-	end
-	avaCloneModel = nil
-end
-
-local function rebuildAvaViewport3D(plr)
-	clearAvaViewportModel()
-	if not plr then return end
-	local okId, uid = pcall(function() return plr.UserId end)
-	if not okId or not uid then return end
-	avaHeadshotFallback.Image = "https://www.roblox.com/headshot-thumbnail/image?userId=" .. tostring(uid) .. "&width=150&height=150&format=png"
-
-	local srcChar = nil
-	pcall(function() srcChar = plr.Character end)
-	local builtClone = nil
-	if srcChar then
-		pcall(function()
-			srcChar.Archivable = true
-			local clone = srcChar:Clone()
-			srcChar.Archivable = false
-			if clone then
-				for _, d in ipairs(clone:GetDescendants()) do
-					if d:IsA("Script") or d:IsA("LocalScript") or d:IsA("ModuleScript")
-						or d:IsA("BillboardGui") or d:IsA("SurfaceGui")
-						or d:IsA("BodyVelocity") or d:IsA("BodyGyro") or d:IsA("WeldConstraint") then
-						pcall(function() d:Destroy() end)
-					elseif d:IsA("BasePart") then
-						d.Anchored = true
-						d.CanCollide = false
-						d.Massless = true
-					end
-				end
-				clone.Name = "VerxAvaPreviewClone"
-				clone:PivotTo(CFrame.new(0, 0, 0))
-				clone.Parent = avaViewport
-				builtClone = clone
-			end
-		end)
-	end
-
-	if not builtClone then
-		pcall(function()
-			local humDesc = Players:GetHumanoidDescriptionFromUserId(okId and uid or 0)
-			if humDesc then
-				local rigType = (srcChar and srcChar:FindFirstChildOfClass("Humanoid") and srcChar:FindFirstChildOfClass("Humanoid").RigType) or Enum.HumanoidRigType.R15
-				local dummy = Players:CreateHumanoidModelFromDescription(humDesc, rigType)
-				if dummy then
-					for _, d in ipairs(dummy:GetDescendants()) do
-						if d:IsA("BasePart") then
-							d.Anchored = true
-							d.CanCollide = false
-						end
-					end
-					dummy.Name = "VerxAvaPreviewClone"
-					dummy:PivotTo(CFrame.new(0, 0, 0))
-					dummy.Parent = avaViewport
-					builtClone = dummy
-				end
-			end
-		end)
-	end
-
-	if builtClone then
-		avaCloneModel = builtClone
-		avaHeadshotFallback.Visible = false
-		local rootP = builtClone:FindFirstChild("HumanoidRootPart") or builtClone:FindFirstChild("UpperTorso") or builtClone:FindFirstChild("Torso") or builtClone:FindFirstChildWhichIsA("BasePart", true)
-		local focusPos = (rootP and rootP.Position) or Vector3.new(0, 2, 0)
-		avaVpCam.CFrame = CFrame.lookAt(focusPos + Vector3.new(0, 0.8, 6.2), focusPos + Vector3.new(0, 0.4, 0))
-	else
-		avaHeadshotFallback.Visible = true
-	end
-end
-
-local function formatJoinDateIndonesian(userId, accountAgeDays)
-	if type(accountAgeDays) == "number" and accountAgeDays >= 0 then
-		local nowUtc = os.time()
-		local joinTs = math.max(0, nowUtc - math.floor(accountAgeDays * 86400))
-		local dt = os.date("!*t", joinTs)
-		local months = {
-			"Januari", "Februari", "Maret", "April", "Mei", "Juni",
-			"Juli", "Agustus", "September", "Oktober", "November", "Desember"
-		}
-		if dt and dt.day and dt.month and dt.year then
-			return string.format("%02d - %s - %d (%d hari)", dt.day, months[dt.month] or tostring(dt.month), dt.year, math.floor(accountAgeDays))
-		end
-	end
-	return "Umur akun: " .. tostring(accountAgeDays or "?") .. " hari (ID: " .. tostring(userId) .. ")"
-end
-
-local function inspectEquippedItemsAndRobux(plr)
-	local reviewItems = {}
-	local assetIds = {}
-	local seenIds = {}
-	local totalPrice = 0
-	local pricedCount = 0
-
-	local function addAsset(idVal, labelName)
-		local idNum = tonumber(idVal)
-		if idNum and idNum > 0 and not seenIds[idNum] then
-			seenIds[idNum] = true
-			assetIds[#assetIds + 1] = idNum
-			reviewItems[#reviewItems + 1] = tostring(labelName or ("Item #" .. tostring(idNum)))
-		end
-	end
-
-	if not plr then return "Pemain tidak valid", "R$ 0", 0 end
-	local okId, uid = pcall(function() return plr.UserId end)
-	local ch = nil
-	pcall(function() ch = plr.Character end)
-	if ch then
-		for _, item in ipairs(ch:GetChildren()) do
-			if item:IsA("Accessory") or item:IsA("Accoutrement") then
-				reviewItems[#reviewItems + 1] = "Aksesori: " .. item.Name
-				local handle = item:FindFirstChild("Handle")
-				if handle then
-					local mesh = handle:FindFirstChildOfClass("SpecialMesh")
-					if mesh and mesh.MeshId and mesh.MeshId ~= "" then
-						local mId = tostring(mesh.MeshId):match("(%d+)")
-						addAsset(mId, item.Name)
-					end
-				end
-				local aid = item:GetAttribute("AssetId") or item:GetAttribute("Id")
-				addAsset(aid, item.Name)
-			elseif item:IsA("Shirt") then
-				reviewItems[#reviewItems + 1] = "Baju (Shirt): " .. item.Name
-				addAsset(tostring(item.ShirtTemplate or ""):match("(%d+)"), "Baju: " .. item.Name)
-			elseif item:IsA("Pants") then
-				reviewItems[#reviewItems + 1] = "Celana (Pants): " .. item.Name
-				addAsset(tostring(item.PantsTemplate or ""):match("(%d+)"), "Celana: " .. item.Name)
-			elseif item:IsA("ShirtGraphic") then
-				reviewItems[#reviewItems + 1] = "Kaoss/T-Shirt: " .. item.Name
-				addAsset(tostring(item.Graphic or ""):match("(%d+)"), "T-Shirt: " .. item.Name)
-			elseif item:IsA("Tool") then
-				reviewItems[#reviewItems + 1] = "Item/Tool: " .. item.Name
-			end
-		end
-	end
-
-	pcall(function()
-		local humDesc = Players:GetHumanoidDescriptionFromUserId(okId and uid or 0)
-		if humDesc then
-			if humDesc.Shirt and humDesc.Shirt > 0 then addAsset(humDesc.Shirt, "Baju / Shirt") end
-			if humDesc.Pants and humDesc.Pants > 0 then addAsset(humDesc.Pants, "Celana / Pants") end
-			if humDesc.GraphicTShirt and humDesc.GraphicTShirt > 0 then addAsset(humDesc.GraphicTShirt, "T-Shirt") end
-			if humDesc.Face and humDesc.Face > 0 then addAsset(humDesc.Face, "Wajah / Face") end
-			if humDesc.Head and humDesc.Head > 0 then addAsset(humDesc.Head, "Kepala / Head") end
-			if humDesc.Torso and humDesc.Torso > 0 then addAsset(humDesc.Torso, "Torso") end
-			if humDesc.LeftArm and humDesc.LeftArm > 0 then addAsset(humDesc.LeftArm, "Lengan Kiri") end
-			if humDesc.RightArm and humDesc.RightArm > 0 then addAsset(humDesc.RightArm, "Lengan Kanan") end
-			if humDesc.LeftLeg and humDesc.LeftLeg > 0 then addAsset(humDesc.LeftLeg, "Kaki Kiri") end
-			if humDesc.RightLeg and humDesc.RightLeg > 0 then addAsset(humDesc.RightLeg, "Kaki Kanan") end
-			local accList = humDesc:GetAccessories(true)
-			if type(accList) == "table" then
-				for _, acc in ipairs(accList) do
-					if type(acc) == "table" and acc.AssetId then
-						addAsset(acc.AssetId, acc.AccessoryType and tostring(acc.AccessoryType) or "Aksesori Outfit")
-					end
-				end
-			end
-		end
-	end)
-
-	for i = 1, math.min(#assetIds, 12) do
-		local aid = assetIds[i]
-		pcall(function()
-			local info = Market:GetProductInfo(aid, Enum.InfoType.Asset)
-			if info then
-				if type(info.PriceInRobux) == "number" and info.PriceInRobux > 0 then
-					totalPrice += info.PriceInRobux
-					pricedCount += 1
-				end
-				if info.Name and info.Name ~= "" then
-					local priceSuffix = (type(info.PriceInRobux) == "number" and info.PriceInRobux > 0) and (" (" .. tostring(info.PriceInRobux) .. " R$)") or ""
-					reviewItems[#reviewItems + 1] = tostring(info.Name) .. priceSuffix
-				end
-			end
-		end)
-	end
-
-	local reviewSummary = (#reviewItems > 0) and table.concat(reviewItems, ", ") or "Tidak ada item outfit terdeteksi"
-	if #reviewSummary > 190 then
-		reviewSummary = reviewSummary:sub(1, 187) .. "..."
-	end
-
-	local robuxSummary
-	if totalPrice > 0 then
-		robuxSummary = string.format("R$ %d (dari %d item terdata katalog)", totalPrice, pricedCount)
-	else
-		robuxSummary = "R$ 0 / Tidak tercatat di katalog publik"
-	end
-
-	return reviewSummary, robuxSummary, totalPrice
-end
-
-local function refreshAvaPreview(plr)
-	local targetPlr = plr or getSelectedPlayer() or LP
-	if not targetPlr then targetPlr = LP end
-	local disp = (targetPlr.DisplayName and targetPlr.DisplayName ~= "") and targetPlr.DisplayName or targetPlr.Name
-	avaTitleLbl.Text = "AVA PREVIEW - @" .. tostring(targetPlr.Name)
-	avaProfileTag.Text = "@" .. tostring(targetPlr.Name)
-	avaSubProfileTag.Text = disp .. " | ID: " .. tostring(targetPlr.UserId)
-	avaUsernameVal.Text = string.format("%s (@%s) • ID: %d", disp, tostring(targetPlr.Name), targetPlr.UserId)
-
-	rebuildAvaViewport3D(targetPlr)
-
-	local cached = avaPreviewCache[targetPlr.UserId]
-	local now = os.clock()
-	if cached and (now - cached.time) < 25 then
-		avaReviewVal.Text = cached.review
-		avaTotalRobuxVal.Text = cached.totalRobux
-		avaYearSpendVal.Text = cached.yearSpend
-		avaJoinDateVal.Text = cached.joinDate
-		return
-	end
-
-	avaReviewVal.Text = "Memindai baju, outfit & aksesori..."
-	avaTotalRobuxVal.Text = "Menghitung total Robux item..."
-	avaJoinDateVal.Text = formatJoinDateIndonesian(targetPlr.UserId, targetPlr.AccountAge)
-
-	task.spawn(function()
-		local revText, totRobuxText, estRobux = inspectEquippedItemsAndRobux(targetPlr)
-		local joinStr = formatJoinDateIndonesian(targetPlr.UserId, targetPlr.AccountAge)
-		local yearSpendStr
-		if targetPlr == LP then
-			yearSpendStr = string.format("Estimasi outfit saat ini: R$ %d (Riwayat pembelian akun Roblox tidak diekspos API game publik)", estRobux)
-		else
-			yearSpendStr = "Privat / Tidak tersedia di API publik Roblox (Estimasi outfit: R$ " .. tostring(estRobux) .. ")"
-		end
-
-		avaPreviewCache[targetPlr.UserId] = {
-			time = os.clock(),
-			review = revText,
-			totalRobux = totRobuxText,
-			yearSpend = yearSpendStr,
-			joinDate = joinStr,
-		}
-
-		if Hub.Running then
-			avaReviewVal.Text = revText
-			avaTotalRobuxVal.Text = totRobuxText
-			avaYearSpendVal.Text = yearSpendStr
-			avaJoinDateVal.Text = joinStr
-		end
-	end)
-end
-
-track(avaCycleBtn.MouseButton1Click:Connect(function()
-	local candidates = { LP }
-	for _, p in ipairs(Players:GetPlayers()) do
-		if p ~= LP then table.insert(candidates, p) end
-	end
-	local curIdx = 1
-	for i, p in ipairs(candidates) do
-		if lower(p.Name) == lower(State.SelectedPlayerName) or (i == 1 and State.SelectedPlayerName == "") then
-			curIdx = i
-			break
-		end
-	end
-	local nextPlr = candidates[(curIdx % #candidates) + 1] or LP
-	State.SelectedPlayerName = (nextPlr == LP) and "" or tostring(nextPlr.Name)
-	pcall(function() avaPreviewCache[nextPlr.UserId] = nil end)
-	save()
-	refreshAvaPreview(nextPlr)
-end))
-
-track(avaRefreshBtn.MouseButton1Click:Connect(function()
-	local p = getSelectedPlayer() or LP
-	avaPreviewCache[p.UserId] = nil
-	refreshAvaPreview(p)
-end))
-
-track(RunService.RenderStepped:Connect(function(dt)
-	if not Hub.Running or activeTab ~= "AvaPreview" or not win.Visible then return end
-	if avaCloneModel and avaCloneModel.Parent then
-		avaSpinAngle = (avaSpinAngle + (dt or 0.016) * 0.65) % (math.pi * 2)
-		local okP, curPiv = pcall(function() return avaCloneModel:GetPivot() end)
-		local pivPos = (okP and typeof(curPiv) == "CFrame") and curPiv.Position or Vector3.new(0, 0, 0)
-		avaCloneModel:PivotTo(CFrame.new(pivPos) * CFrame.Angles(0, avaSpinAngle, 0))
-	end
-end))
 
 ---------------------------------------------------------------------
 -- KILAU TEKS FITUR HALUS (TIDAK KECERAHAN/KECEPATAN TINGGI)
