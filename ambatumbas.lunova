@@ -117,6 +117,7 @@ local State = {
 	UnlimitedTp = false,
 	CustomCoordStr = "",
 	TeleportPlayerToMe = false,
+	Language = "en",
 }
 
 local function lower(s) return string.lower(tostring(s or "")) end
@@ -134,6 +135,111 @@ pcall(function()
 end)
 local function save()
 	pcall(function() if writefile then writefile(CFG.SaveFile, HttpService:JSONEncode(State)) end end)
+end
+
+
+---------------------------------------------------------------------
+-- SISTEM MULTI-BAHASA (EN DEFAULT / ID INDONESIA)
+---------------------------------------------------------------------
+local I18N_DICT = {
+	["Ringkasan"] = { en = "Overview", id = "Ringkasan" },
+	["Fitur & Mode"] = { en = "Features & Modes", id = "Fitur & Mode" },
+	["Gerak & Obby"] = { en = "Movement & Obby", id = "Gerak & Obby" },
+	["Visual & ESP"] = { en = "Visual & ESP", id = "Visual & ESP" },
+	["Pemain & TP"] = { en = "Players & TP", id = "Pemain & TP" },
+	["Server & ID"] = { en = "Server & ID", id = "Server & ID" },
+	["Sistem & Audio"] = { en = "System & Audio", id = "Sistem & Audio" },
+	["Filter fitur..."] = { en = "Filter features...", id = "Filter fitur..." },
+	["SIAP"] = { en = "READY", id = "SIAP" },
+	["Clean & Smooth Hub  |  Ready to Run"] = { en = "Clean & Smooth Hub  |  Ready to Run", id = "Hub Bersih & Halus  |  Siap Dijalankan" },
+	["Semua modul siap dipakai di map ini atau lewat tab di kiri."] = { en = "All modules are ready to use on this map or via the tabs on the left.", id = "Semua modul siap dipakai di map ini atau lewat tab di kiri." },
+	["AKSES PENGGUNA"] = { en = "USER ACCESS", id = "AKSES PENGGUNA" },
+	["Profil Aktif"] = { en = "Active Profile", id = "Profil Aktif" },
+	["STATUS SESI"] = { en = "SESSION STATUS", id = "STATUS SESI" },
+	["AKTIF"] = { en = "ACTIVE", id = "AKTIF" },
+	["Stabil"] = { en = "Stable", id = "Stabil" },
+	["PEMAIN SERVER"] = { en = "SERVER PLAYERS", id = "PEMAIN SERVER" },
+	["Di Dalam Game"] = { en = "In Game", id = "Di Dalam Game" },
+	["Akses Cepat Semua Fitur"] = { en = "Quick Access to All Features", id = "Akses Cepat Semua Fitur" },
+	["Klik tab Fitur / Mode, Gerak, Visual, Teleport, Server, atau Sistem di bilah kiri."] = { en = "Click the Features / Modes, Movement, Visual, Teleport, Server, or System tab on the left sidebar.", id = "Klik tab Fitur / Mode, Gerak, Visual, Teleport, Server, atau Sistem di bilah kiri." },
+	["Pintasan: RightShift untuk tampil/sembunyikan panel"] = { en = "Shortcut: RightShift to show/hide panel", id = "Pintasan: RightShift untuk tampil/sembunyikan panel" },
+	["Tempur & Aksi Cepat"] = { en = "Combat & Quick Actions", id = "Tempur & Aksi Cepat" },
+	["Navigasi Gerak & Rintangan"] = { en = "Movement & Obstacle Navigation", id = "Navigasi Gerak & Rintangan" },
+	["Penglihatan, Kamera & Performa"] = { en = "Vision, Camera & Performance", id = "Penglihatan, Kamera & Performa" },
+	["Visual HD & Preset Shader"] = { en = "Visual HD & Shader Presets", id = "Visual HD & Preset Shader" },
+	["Teleport ke Player (Profil, Username & Jarak)"] = { en = "Teleport to Player (Profile, Username & Distance)", id = "Teleport ke Player (Profil, Username & Jarak)" },
+	["Add Player (Profil - Username - Add)"] = { en = "Add Player (Profile - Username - Add)", id = "Add Player (Profil - Username - Add)" },
+	["Navigasi Lokasi & Pemain"] = { en = "Location & Player Navigation", id = "Navigasi Lokasi & Pemain" },
+	["Pilihan Carry Pemain (No Visual)"] = { en = "Carry Player Selection (No Visual)", id = "Pilihan Carry Pemain (No Visual)" },
+	["Kelola Server & Job ID"] = { en = "Server & Job ID Manager", id = "Kelola Server & Job ID" },
+	["Audio & Utilitas Sesi"] = { en = "Audio & Session Utilities", id = "Audio & Utilitas Sesi" },
+	["Terbang / Fly"] = { en = "Fly", id = "Terbang / Fly" },
+	["Terbang bebas ikuti kamera (Space/Shift naik turun)"] = { en = "Fly freely following camera (Space/Shift up & down)", id = "Terbang bebas ikuti kamera (Space/Shift naik turun)" },
+	["Nempel Dinding"] = { en = "Wall Stick", id = "Nempel Dinding" },
+	["Tembus Tembok (Noclip)"] = { en = "Noclip (Walk Through Walls)", id = "Tembus Tembok (Noclip)" },
+	["Lompat Tanpa Batas"] = { en = "Infinite Jump", id = "Lompat Tanpa Batas" },
+	["Auto Checkpoint + Summit"] = { en = "Auto Checkpoint + Summit", id = "Auto Checkpoint + Summit" },
+	["Atur Speed/Jump/Gravitasi"] = { en = "Custom Speed/Jump/Gravity", id = "Atur Speed/Jump/Gravitasi" },
+	["Terang Penuh"] = { en = "Full Bright", id = "Terang Penuh" },
+	["Hilangkan Kabut"] = { en = "Remove Fog", id = "Hilangkan Kabut" },
+	["Efek Kabut (Fog)"] = { en = "Fog Effect", id = "Efek Kabut (Fog)" },
+	["Zoom Bebas & FOV"] = { en = "Free Zoom & FOV", id = "Zoom Bebas & FOV" },
+	["Grafis Tajam (HD Sharpness)"] = { en = "HD Sharpness", id = "Grafis Tajam (HD Sharpness)" },
+	["Tarik Semua Player ke User"] = { en = "Bring All Players to User", id = "Tarik Semua Player ke User" },
+	["Tarik Player ke User Sekali"] = { en = "Bring Players to User Once", id = "Tarik Player ke User Sekali" },
+	["Teleport Tanpa Jarak Batas"] = { en = "Unlimited Distance Teleport", id = "Teleport Tanpa Jarak Batas" },
+	["Pindah ke Koordinat X, Y, Z"] = { en = "Teleport to X, Y, Z Coordinates", id = "Pindah ke Koordinat X, Y, Z" },
+	["Pindah ke Pemain Pilihan"] = { en = "Teleport to Selected Player", id = "Pindah ke Pemain Pilihan" },
+	["Ikuti Pemain (Melayang Belakang)"] = { en = "Follow Player (Behind)", id = "Ikuti Pemain (Melayang Belakang)" },
+	["Carry Pemain (Real)"] = { en = "Carry Player (Real)", id = "Carry Pemain (Real)" },
+	["Spectate Kamera Pemain"] = { en = "Spectate Player Camera", id = "Spectate Kamera Pemain" },
+	["Kembali ke Titik Spawn"] = { en = "Return to Spawn Point", id = "Kembali ke Titik Spawn" },
+	["Respawn Karakter User"] = { en = "Respawn User Character", id = "Respawn Karakter User" },
+	["Masuk Ulang ke Server Ini"] = { en = "Rejoin This Server", id = "Masuk Ulang ke Server Ini" },
+	["Pindah ke Server Lain"] = { en = "Server Hop", id = "Pindah ke Server Lain" },
+	["Gabung dengan Job ID"] = { en = "Join by Job ID", id = "Gabung dengan Job ID" },
+	["Salin Place ID & Job ID"] = { en = "Copy Place ID & Job ID", id = "Salin Place ID & Job ID" },
+	["Auto Main Lagi"] = { en = "Auto Replay", id = "Auto Main Lagi" },
+	["Respawn Karakter Sekarang"] = { en = "Respawn Character Now", id = "Respawn Karakter Sekarang" },
+	["Tidak ada pemain lain di server saat ini."] = { en = "No other players in the server right now.", id = "Tidak ada pemain lain di server saat ini." },
+	["Bahasa / Language"] = { en = "Language", id = "Bahasa" },
+}
+
+local function tr(key)
+	local lang = (State.Language == "id") and "id" or "en"
+	local entry = I18N_DICT[key]
+	if entry then return entry[lang] or entry.en or key end
+	return key
+end
+
+local function applyLanguageToUI(rootObj)
+	if not rootObj then return end
+	local lang = (State.Language == "id") and "id" or "en"
+	local reverseMap = {}
+	for k, v in pairs(I18N_DICT) do
+		reverseMap[k] = v
+		if v.en then reverseMap[v.en] = v end
+		if v.id then reverseMap[v.id] = v end
+	end
+	for _, d in ipairs(rootObj:GetDescendants()) do
+		if d:IsA("TextLabel") or d:IsA("TextButton") then
+			local raw = tostring(d.Text or "")
+			local lead = raw:match("^(%s*)") or ""
+			local trimmed = raw:gsub("^%s+", ""):gsub("%s+$", "")
+			local entry = reverseMap[trimmed]
+			if entry and entry[lang] then
+				d.Text = lead .. entry[lang]
+			elseif trimmed:find("^Selamat Datang Kembali, @") or trimmed:find("^Welcome Back, @") then
+				d.Text = (lang == "en" and "Welcome Back, @" or "Selamat Datang Kembali, @") .. tostring(LP.Name)
+			end
+		elseif d:IsA("TextBox") then
+			local ph = tostring(d.PlaceholderText or "")
+			local entry = reverseMap[ph]
+			if entry and entry[lang] then
+				d.PlaceholderText = entry[lang]
+			end
+		end
+	end
 end
 
 ---------------------------------------------------------------------
@@ -2962,6 +3068,30 @@ track(btnCopyIds.MouseButton1Click:Connect(function()
 	notifyPlayerAction("Place & Job ID Disalin", LP, {}, 3.5)
 end))
 
+addSectionHeader("Sistem", "Bahasa / Language", 29.5, "All")
+local btnLangEn = addButton("Sistem", 29.6, "Language: English (EN) [Default]")
+local btnLangId = addButton("Sistem", 29.7, "Bahasa: Indonesia (ID)")
+local function updateLangButtons()
+	local isEn = (State.Language ~= "id")
+	btnLangEn.BackgroundColor3 = isEn and T.Ok or T.Card
+	btnLangId.BackgroundColor3 = (not isEn) and T.Ok or T.Card
+end
+track(btnLangEn.MouseButton1Click:Connect(function()
+	State.Language = "en"
+	save()
+	applyLanguageToUI(win)
+	updateLangButtons()
+	Notify({ title = "Language", key = "lang_sw", dur = 2.5, lines = { { "ok", "Language set to English (EN)" } } })
+end))
+track(btnLangId.MouseButton1Click:Connect(function()
+	State.Language = "id"
+	save()
+	applyLanguageToUI(win)
+	updateLangButtons()
+	Notify({ title = "Bahasa", key = "lang_sw", dur = 2.5, lines = { { "ok", "Bahasa diubah ke Indonesia (ID)" } } })
+end))
+updateLangButtons()
+
 addSectionHeader("Sistem", "Audio & Utilitas Sesi", 30, "All")
 addToggle("Sistem", "Sound Loop (5s)", "ID 106696662444015, volume keras", "LoopSound", 31)
 addToggle("Sistem", "Auto Main Lagi", "Otomatis main lagi / spawn saat mati", "AutoReplay", 31.5, nil, "All")
@@ -3378,6 +3508,7 @@ track(RunService.RenderStepped:Connect(function(dt)
 	end
 end))
 
+applyLanguageToUI(win)
 refreshView()
 if State.AutoCheckpoint then task.defer(startAutoCheckpointSequence) end
 
