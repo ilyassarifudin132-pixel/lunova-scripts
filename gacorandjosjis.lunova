@@ -3650,7 +3650,7 @@ function Hub.Unload()
 	pcall(function() gui:Destroy() end)
 end
 
-Notify({ title = "VERX HUB v8.27", dur = 3.5, lines = {
+Notify({ title = "VERX HUB v8.28", dur = 3.5, lines = {
 	{ "ok", "Semua tab & fitur siap digunakan" },
 	{ "info", "Pilih tab di bilah kiri • @" .. tostring(LP.Name) },
 } })
