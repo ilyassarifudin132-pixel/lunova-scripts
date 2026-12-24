@@ -169,10 +169,10 @@ local I18N_DICT = {
 	["Navigasi Gerak & Rintangan"] = { en = "Movement & Obstacle Navigation", id = "Navigasi Gerak & Rintangan" },
 	["Penglihatan, Kamera & Performa"] = { en = "Vision, Camera & Performance", id = "Penglihatan, Kamera & Performa" },
 	["Visual HD & Preset Shader"] = { en = "Visual HD & Shader Presets", id = "Visual HD & Preset Shader" },
-	["Teleport ke Player (Profil, Username & Jarak)"] = { en = "Teleport to Player (Profile, Username & Distance)", id = "Teleport ke Player (Profil, Username & Jarak)" },
-	["Add Player (Profil - Username - Add)"] = { en = "Add Player (Profile - Username - Add)", id = "Add Player (Profil - Username - Add)" },
+	["Teleport ke Player"] = { en = "Teleport to Player", id = "Teleport ke Player" },
+	["Add Player"] = { en = "Add Player", id = "Add Player" },
 	["Navigasi Lokasi & Pemain"] = { en = "Location & Player Navigation", id = "Navigasi Lokasi & Pemain" },
-	["Pilihan Carry Pemain (No Visual)"] = { en = "Carry Player Selection (No Visual)", id = "Pilihan Carry Pemain (No Visual)" },
+	["Pilihan Carry Pemain"] = { en = "Carry Player Selection", id = "Pilihan Carry Pemain" },
 	["Kelola Server & Job ID"] = { en = "Server & Job ID Manager", id = "Kelola Server & Job ID" },
 	["Audio & Utilitas Sesi"] = { en = "Audio & Session Utilities", id = "Audio & Utilitas Sesi" },
 	["Terbang / Fly"] = { en = "Fly", id = "Terbang / Fly" },
@@ -2458,7 +2458,7 @@ local function teleportToPlayer(plr)
 	return true
 end
 
-addSectionHeader("Teleport", "Teleport ke Player (Profil, Username & Jarak)", 33.95, "All")
+addSectionHeader("Teleport", "Teleport ke Player", 33.95, "All")
 local playerTpHolder = N("Frame", {
 	Name = "PlayerTeleportList",
 	Size = UDim2.new(1, 0, 0, 132),
@@ -2606,7 +2606,7 @@ task.spawn(function()
 	end
 end)
 
-addSectionHeader("Teleport", "Add Player (Profil - Username - Add)", 33.97, "All")
+addSectionHeader("Teleport", "Add Player", 33.97, "All")
 local addPlayerHolder = N("Frame", {
 	Name = "AddPlayerList",
 	Size = UDim2.new(1, 0, 0, 128),
@@ -2718,12 +2718,18 @@ local function rebuildAddPlayerList()
 
 		track(addBtn.MouseButton1Click:Connect(function()
 			local ok = pcall(function()
-				LP:RequestFriendship(p)
+				local sg = game:GetService("StarterGui")
+				sg:SetCore("PromptSendFriendRequest", p)
 			end)
+			if not ok then
+				ok = pcall(function()
+					LP:RequestFriendship(p)
+				end)
+			end
 			if ok then
 				addBtn.Text = "Terkirim"
 				addBtn.BackgroundColor3 = T.Ok
-				notifyPlayerAction("Add Player", p, { { "ok", "Permintaan pertemanan dikirim ke @" .. p.Name } }, 3)
+				notifyPlayerAction("Add Player", p, { { "ok", "Permintaan pertemanan diproses untuk @" .. p.Name } }, 3)
 			else
 				notifyPlayerAction("Add Player", p, { { "err", "Gagal mengirim ke @" .. p.Name } }, 3)
 			end
@@ -2822,7 +2828,7 @@ local function stopAllCarry()
 	end
 end
 
-addSectionHeader("Teleport", "Pilihan Carry Pemain (No Visual)", 34.51, "All")
+addSectionHeader("Teleport", "Pilihan Carry Pemain", 34.51, "All")
 local carryPickerHolder = N("Frame", {
 	Name = "CarryPlayerPicker",
 	Size = UDim2.new(1, 0, 0, 118),
@@ -2928,7 +2934,7 @@ local function rebuildCarryPlayerList()
 					State.CarryPlayer = true
 					if targetInput then targetInput.Text = p.Name end
 					save()
-					notifyPlayerAction("Carry Aktif (No Visual)", p, { { "ok", "Bergandengan dengan @" .. p.Name } }, 3)
+					notifyPlayerAction("Carry Aktif", p, { { "ok", "Bergandengan dengan @" .. p.Name } }, 3)
 				else
 					save()
 					notifyPlayerAction("Carry Dihentikan", p, { { "info", "Carry @" .. p.Name .. " dimatikan" } }, 2.5)
