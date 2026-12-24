@@ -19,7 +19,6 @@ end
 local Hub = { Conns = {}, Running = true }
 ENV.__VERX_HUB = Hub
 local function track(c) if c then Hub.Conns[#Hub.Conns + 1] = c end return c end
-local __ok, __err = pcall(function()
 
 
 ---------------------------------------------------------------------
@@ -2995,14 +2994,14 @@ addToggle("Teleport", "Spectate Kamera Pemain", "Pantau kamera pemain pilihan", 
 	end
 end, "All")
 
-local btnTpSpawn = addButton("Teleport", 34.7, "Kembali ke Titik Spawn")
-track(btnTpSpawn.MouseButton1Click:Connect(function()
+Hub.btnTpSpawn = addButton("Teleport", 34.7, "Kembali ke Titik Spawn")
+track(Hub.btnTpSpawn.MouseButton1Click:Connect(function()
 	local sp = Workspace:FindFirstChildOfClass("SpawnLocation") or Workspace:FindFirstChild("SpawnLocation", true)
 	if sp and sp:IsA("BasePart") then tpTo(sp.CFrame + Vector3.new(0, 3.5, 0)) else tpRespawn() end
 	notifyPlayerAction("Teleport Spawn", LP, { { "ok", "Berhasil kembali ke lokasi spawn" } }, 3)
 end))
 
-local function respawnVerxUser()
+function Hub.respawnVerxUser()
 	local ch = LP.Character
 	local hum = humOf(LP)
 	if hum then
@@ -3018,17 +3017,17 @@ local function respawnVerxUser()
 	notifyPlayerAction("Respawn User", LP, { { "ok", "Memuat ulang karakter @" .. LP.Name } }, 3)
 end
 
-local btnRespawnUser = addButton("Teleport", 34.75, "Respawn Karakter User")
-track(btnRespawnUser.MouseButton1Click:Connect(respawnVerxUser))
+Hub.btnRespawnUser = addButton("Teleport", 34.75, "Respawn Karakter User")
+track(Hub.btnRespawnUser.MouseButton1Click:Connect(Hub.respawnVerxUser))
 
 -- Tab Server & Sistem
-local function copyToClipboard(txt)
+function Hub.copyToClipboard(txt)
 	if type(setclipboard) == "function" then return pcall(setclipboard, tostring(txt)) end
 	if type(toclipboard) == "function" then return pcall(toclipboard, tostring(txt)) end
 	return false
 end
 
-local function serverHop()
+function Hub.serverHop()
 	local placeId, jobId = game.PlaceId, game.JobId
 	local ok, res = pcall(function()
 		return HttpService:JSONDecode(game:HttpGet("https://games.roblox.com/v1/games/" .. tostring(placeId) .. "/servers/Public?sortOrder=Asc&limit=100"))
@@ -3045,63 +3044,63 @@ local function serverHop()
 end
 
 addSectionHeader("Server", "Kelola Server & Job ID", 35, "All")
-local jobIdInput = N("TextBox", {
+Hub.jobIdInput = N("TextBox", {
 	Size = UDim2.new(1, 0, 0, 24), BackgroundColor3 = T.Card, BackgroundTransparency = 0.2,
 	Text = "", PlaceholderText = "Masukkan Job ID untuk Join...", ClearTextOnFocus = false,
 	Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = T.Text, LayoutOrder = 35.1, ZIndex = 4,
 }, body)
-corner(jobIdInput, 6)
-jobIdInput:SetAttribute("Tab", "Server"); jobIdInput:SetAttribute("SearchKey", "job id join server"); jobIdInput:SetAttribute("Mode", "All")
+corner(Hub.jobIdInput, 6)
+Hub.jobIdInput:SetAttribute("Tab", "Server"); Hub.jobIdInput:SetAttribute("SearchKey", "job id join server"); Hub.jobIdInput:SetAttribute("Mode", "All")
 
-local btnRejoin = addButton("Server", 35.2, "Masuk Ulang ke Server Ini")
-track(btnRejoin.MouseButton1Click:Connect(function() pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LP) end) end))
+Hub.btnRejoin = addButton("Server", 35.2, "Masuk Ulang ke Server Ini")
+track(Hub.btnRejoin.MouseButton1Click:Connect(function() pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LP) end) end))
 
-local btnHop = addButton("Server", 35.3, "Pindah ke Server Lain")
-track(btnHop.MouseButton1Click:Connect(serverHop))
+Hub.btnHop = addButton("Server", 35.3, "Pindah ke Server Lain")
+track(Hub.btnHop.MouseButton1Click:Connect(Hub.serverHop))
 
-local btnJoinJob = addButton("Server", 35.4, "Gabung dengan Job ID")
-track(btnJoinJob.MouseButton1Click:Connect(function()
-	local jid = jobIdInput.Text:gsub("%s+", "")
+Hub.btnJoinJob = addButton("Server", 35.4, "Gabung dengan Job ID")
+track(Hub.btnJoinJob.MouseButton1Click:Connect(function()
+	local jid = Hub.jobIdInput.Text:gsub("%s+", "")
 	if jid ~= "" then pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, jid, LP) end) end
 end))
 
-local btnCopyIds = addButton("Server", 35.5, "Salin Place ID & Job ID")
-track(btnCopyIds.MouseButton1Click:Connect(function()
-	copyToClipboard("PlaceId: " .. tostring(game.PlaceId) .. " | JobId: " .. tostring(game.JobId))
+Hub.btnCopyIds = addButton("Server", 35.5, "Salin Place ID & Job ID")
+track(Hub.btnCopyIds.MouseButton1Click:Connect(function()
+	Hub.copyToClipboard("PlaceId: " .. tostring(game.PlaceId) .. " | JobId: " .. tostring(game.JobId))
 	notifyPlayerAction("Place & Job ID Disalin", LP, {}, 3.5)
 end))
 
 addSectionHeader("Sistem", "Bahasa / Language", 29.5, "All")
-local btnLangEn = addButton("Sistem", 29.6, "Language: English (EN) [Default]")
-local btnLangId = addButton("Sistem", 29.7, "Bahasa: Indonesia (ID)")
-local function updateLangButtons()
+Hub.btnLangEn = addButton("Sistem", 29.6, "Language: English (EN) [Default]")
+Hub.btnLangId = addButton("Sistem", 29.7, "Bahasa: Indonesia (ID)")
+function Hub.updateLangButtons()
 	local isEn = (State.Language ~= "id")
-	btnLangEn.BackgroundColor3 = isEn and T.Ok or T.Card
-	btnLangId.BackgroundColor3 = (not isEn) and T.Ok or T.Card
+	Hub.btnLangEn.BackgroundColor3 = isEn and T.Ok or T.Card
+	Hub.btnLangId.BackgroundColor3 = (not isEn) and T.Ok or T.Card
 end
-track(btnLangEn.MouseButton1Click:Connect(function()
+track(Hub.btnLangEn.MouseButton1Click:Connect(function()
 	State.Language = "en"
 	save()
 	applyLanguageToUI(win)
-	updateLangButtons()
+	Hub.updateLangButtons()
 	Notify({ title = "Language", key = "lang_sw", dur = 2.5, lines = { { "ok", "Language set to English (EN)" } } })
 end))
-track(btnLangId.MouseButton1Click:Connect(function()
+track(Hub.btnLangId.MouseButton1Click:Connect(function()
 	State.Language = "id"
 	save()
 	applyLanguageToUI(win)
-	updateLangButtons()
+	Hub.updateLangButtons()
 	Notify({ title = "Bahasa", key = "lang_sw", dur = 2.5, lines = { { "ok", "Bahasa diubah ke Indonesia (ID)" } } })
 end))
-updateLangButtons()
+Hub.updateLangButtons()
 
 addSectionHeader("Sistem", "Audio & Utilitas Sesi", 30, "All")
 addToggle("Sistem", "Sound Loop (5s)", "ID 106696662444015, volume keras", "LoopSound", 31)
 addToggle("Sistem", "Auto Main Lagi", "Otomatis main lagi / spawn saat mati", "AutoReplay", 31.5, nil, "All")
 addToggle("Sistem", "Live Chat", "Tampilkan notifikasi pesan chat pemain", "LiveChat", 31.7, nil, "All")
 addToggle("Sistem", "Anti AFK", "Cegah kick karena idle", "AntiAFK", 32)
-local btnSysRespawn = addButton("Sistem", 32.2, "Respawn Karakter Sekarang")
-track(btnSysRespawn.MouseButton1Click:Connect(respawnVerxUser))
+Hub.btnSysRespawn = addButton("Sistem", 32.2, "Respawn Karakter Sekarang")
+track(Hub.btnSysRespawn.MouseButton1Click:Connect(Hub.respawnVerxUser))
 
 track(LP.Idled:Connect(function()
 	if not State.AntiAFK or not VIM then return end
@@ -3113,39 +3112,39 @@ track(LP.Idled:Connect(function()
 end))
 
 -- ESP & Loop Utama
-local espHolder = N("Frame", { Name = "VerxEnemyESP", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 50 }, gui)
-local espEntries = {}
+Hub.espHolder = N("Frame", { Name = "VerxEnemyESP", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 50 }, gui)
+Hub.espEntries = {}
 
-local function ensureESP(key, displayName)
-	if espEntries[key] then espEntries[key].nameLbl.Text = displayName; return espEntries[key] end
+function Hub.ensureESP(key, displayName)
+	if Hub.espEntries[key] then Hub.espEntries[key].nameLbl.Text = displayName; return Hub.espEntries[key] end
 	local bCol = Color3.fromRGB(242, 112, 96)
-	local f = N("Frame", { Name = tostring(key) .. "_CharESP", BackgroundTransparency = 1, Visible = false, ZIndex = 20 }, espHolder)
+	local f = N("Frame", { Name = tostring(key) .. "_CharESP", BackgroundTransparency = 1, Visible = false, ZIndex = 20 }, Hub.espHolder)
 	local nameLbl = N("TextLabel", { Size = UDim2.new(1, 60, 0, 15), AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 0, -4), BackgroundTransparency = 1, Text = displayName, Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = bCol, ZIndex = 22 }, f)
 	local hpBg = N("Frame", { Size = UDim2.fromOffset(3, 1), Position = UDim2.fromOffset(-8, 0), BackgroundColor3 = Color3.fromRGB(22, 24, 30), BorderSizePixel = 0, ZIndex = 21 }, f)
 	local hpFill = N("Frame", { Size = UDim2.fromScale(1, 1), AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1), BackgroundColor3 = bCol, BorderSizePixel = 0, ZIndex = 22 }, hpBg)
 	local hpNumLbl = N("TextLabel", { Size = UDim2.fromOffset(28, 14), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.fromOffset(-12, 0), BackgroundTransparency = 1, Text = "100", Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = Color3.fromRGB(242, 246, 255), TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 22 }, f)
-	local locGroup = N("Frame", { Name = tostring(key) .. "_LocESP", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false, ZIndex = 20 }, espHolder)
+	local locGroup = N("Frame", { Name = tostring(key) .. "_LocESP", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false, ZIndex = 20 }, Hub.espHolder)
 	local distLbl = N("TextLabel", { Size = UDim2.fromOffset(70, 15), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.fromOffset(0, 0), BackgroundTransparency = 1, Text = "0m", Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = Color3.fromRGB(242, 246, 255), ZIndex = 22 }, locGroup)
 	local tracer = N("Frame", { Size = UDim2.fromOffset(2, 10), AnchorPoint = Vector2.new(0.5, 0), BackgroundColor3 = bCol, BorderSizePixel = 0, Visible = false, ZIndex = 20 }, locGroup)
 	local entry = { frame = f, nameLbl = nameLbl, hpBg = hpBg, hpFill = hpFill, hpNumLbl = hpNumLbl, locGroup = locGroup, distLbl = distLbl, tracer = tracer, seen = true }
-	espEntries[key] = entry
+	Hub.espEntries[key] = entry
 	return entry
 end
 
 track(RunService.RenderStepped:Connect(function()
 	if not Hub.Running or not State.EnemyESP then
-		for _, entry in pairs(espEntries) do entry.frame.Visible = false; entry.locGroup.Visible = false; entry.tracer.Visible = false end
+		for _, entry in pairs(Hub.espEntries) do entry.frame.Visible = false; entry.locGroup.Visible = false; entry.tracer.Visible = false end
 		return
 	end
 	local cam = Workspace.CurrentCamera
 	if not cam then return end
-	for _, entry in pairs(espEntries) do entry.seen = false end
+	for _, entry in pairs(Hub.espEntries) do entry.seen = false end
 	for _, p in ipairs(Players:GetPlayers()) do
 		if p ~= LP and p.Character and not isDown(p) then
 			local tr = rootOf(p)
 			local h = humOf(p)
 			if tr then
-				local entry = ensureESP(p, p.DisplayName ~= "" and p.DisplayName or p.Name)
+				local entry = Hub.ensureESP(p, p.DisplayName ~= "" and p.DisplayName or p.Name)
 				entry.seen = true
 				local pos, onScreen = cam:WorldToViewportPoint(tr.Position)
 				if onScreen and pos.Z > 0 then
@@ -3165,14 +3164,14 @@ track(RunService.RenderStepped:Connect(function()
 			end
 		end
 	end
-	for _, entry in pairs(espEntries) do
+	for _, entry in pairs(Hub.espEntries) do
 		if not entry.seen then entry.frame.Visible = false; entry.locGroup.Visible = false; entry.tracer.Visible = false end
 	end
 end))
 
-local flyBV, flyBG
-local flyActiveState = false
-local function keepArmsDownWhileFlying(ch)
+Hub.flyBV, Hub.flyBG = nil, nil
+Hub.flyActiveState = false
+function Hub.keepArmsDownWhileFlying(ch)
 	if not ch then return end
 	local hum = ch:FindFirstChildOfClass("Humanoid")
 	if hum then
@@ -3194,11 +3193,11 @@ local function keepArmsDownWhileFlying(ch)
 	end
 end
 
-local function stopFly()
-	if flyBV then pcall(function() flyBV:Destroy() end) flyBV = nil end
-	if flyBG then pcall(function() flyBG:Destroy() end) flyBG = nil end
-	if flyActiveState then
-		flyActiveState = false
+function Hub.stopFly()
+	if Hub.flyBV then pcall(function() Hub.flyBV:Destroy() end) Hub.flyBV = nil end
+	if Hub.flyBG then pcall(function() Hub.flyBG:Destroy() end) Hub.flyBG = nil end
+	if Hub.flyActiveState then
+		Hub.flyActiveState = false
 		local hum = humOf(LP)
 		if hum then
 			pcall(function()
@@ -3219,32 +3218,32 @@ end
 
 track(RunService.RenderStepped:Connect(function(dt)
 	if not Hub.Running or not State.Fly then
-		if flyBV or flyBG or flyActiveState then stopFly() end
+		if Hub.flyBV or Hub.flyBG or Hub.flyActiveState then Hub.stopFly() end
 		return
 	end
 	local ch = LP.Character
 	local r, hum, cam = rootOf(LP), humOf(LP), Workspace.CurrentCamera
 	if not ch or not r or not hum or not cam then return end
-	flyActiveState = true
+	Hub.flyActiveState = true
 	hum.PlatformStand = true
 	hum.AutoRotate = false
-	keepArmsDownWhileFlying(ch)
+	Hub.keepArmsDownWhileFlying(ch)
 
-	if not flyBV or flyBV.Parent ~= r then
-		if flyBV then pcall(function() flyBV:Destroy() end) end
-		if flyBG then pcall(function() flyBG:Destroy() end) end
-		flyBV = Instance.new("BodyVelocity")
-		flyBV.MaxForce = Vector3.new(1e7, 1e7, 1e7)
-		flyBV.P = 12500
-		flyBV.Velocity = Vector3.zero
-		flyBV.Parent = r
+	if not Hub.flyBV or Hub.flyBV.Parent ~= r then
+		if Hub.flyBV then pcall(function() Hub.flyBV:Destroy() end) end
+		if Hub.flyBG then pcall(function() Hub.flyBG:Destroy() end) end
+		Hub.flyBV = Instance.new("BodyVelocity")
+		Hub.flyBV.MaxForce = Vector3.new(1e7, 1e7, 1e7)
+		Hub.flyBV.P = 12500
+		Hub.flyBV.Velocity = Vector3.zero
+		Hub.flyBV.Parent = r
 
-		flyBG = Instance.new("BodyGyro")
-		flyBG.MaxTorque = Vector3.new(1e7, 1e7, 1e7)
-		flyBG.P = 9000
-		flyBG.D = 500
-		flyBG.CFrame = r.CFrame
-		flyBG.Parent = r
+		Hub.flyBG = Instance.new("BodyGyro")
+		Hub.flyBG.MaxTorque = Vector3.new(1e7, 1e7, 1e7)
+		Hub.flyBG.P = 9000
+		Hub.flyBG.D = 500
+		Hub.flyBG.CFrame = r.CFrame
+		Hub.flyBG.Parent = r
 	end
 
 	local speed = tonumber(State.FlySpeed) or 60
@@ -3262,11 +3261,11 @@ track(RunService.RenderStepped:Connect(function(dt)
 
 	r.AssemblyAngularVelocity = Vector3.zero
 	local alpha = math.clamp(dt * 14, 0.15, 0.5)
-	flyBV.Velocity = flyBV.Velocity:Lerp(vel, alpha)
+	Hub.flyBV.Velocity = Hub.flyBV.Velocity:Lerp(vel, alpha)
 	-- Arah badan tegak stabil mengikuti arah pandang horizontal kamera agar tidak geter
 	local look = cam.CFrame.LookVector
 	local targetCF = CFrame.lookAt(r.Position, r.Position + Vector3.new(look.X, look.Y * 0.15, look.Z))
-	flyBG.CFrame = flyBG.CFrame:Lerp(targetCF, math.clamp(dt * 16, 0.18, 0.5))
+	Hub.flyBG.CFrame = Hub.flyBG.CFrame:Lerp(targetCF, math.clamp(dt * 16, 0.18, 0.5))
 end))
 
 track(RunService.Stepped:Connect(function()
@@ -3460,8 +3459,8 @@ end)
 ---------------------------------------------------------------------
 -- KILAU TEKS FITUR HALUS (TIDAK KECERAHAN/KECEPATAN TINGGI)
 ---------------------------------------------------------------------
-local shimmerTargets = {}
-local function attachCalmShimmer(txtObj, baseColor, phaseOffset)
+Hub.shimmerTargets = {}
+function Hub.attachCalmShimmer(txtObj, baseColor, phaseOffset)
 	if not txtObj or not (txtObj:IsA("TextLabel") or txtObj:IsA("TextButton")) then return end
 	local grad = txtObj:FindFirstChild("VerxCalmShimmer")
 	if not grad then
@@ -3480,21 +3479,21 @@ local function attachCalmShimmer(txtObj, baseColor, phaseOffset)
 		ColorSequenceKeypoint.new(0.65, cSoft),
 		ColorSequenceKeypoint.new(1.0, cBase),
 	})
-	shimmerTargets[#shimmerTargets + 1] = {
+	Hub.shimmerTargets[#Hub.shimmerTargets + 1] = {
 		grad = grad,
-		phase = phaseOffset or (#shimmerTargets * 0.19),
+		phase = phaseOffset or (#Hub.shimmerTargets * 0.19),
 	}
 end
 
 for _, item in pairs(navButtons) do
-	attachCalmShimmer(item.btn, T.Text, nil)
+	Hub.attachCalmShimmer(item.btn, T.Text, nil)
 end
-attachCalmShimmer(pageTitleLbl, T.Text, 0.1)
-attachCalmShimmer(pageSubLbl, T.Muted, 0.25)
+Hub.attachCalmShimmer(pageTitleLbl, T.Text, 0.1)
+Hub.attachCalmShimmer(pageSubLbl, T.Muted, 0.25)
 for _, desc in ipairs(win:GetDescendants()) do
 	if desc:IsA("TextLabel") or desc:IsA("TextButton") then
 		if desc ~= minBtn and desc ~= closeBtn then
-			attachCalmShimmer(desc, desc.TextColor3, nil)
+			Hub.attachCalmShimmer(desc, desc.TextColor3, nil)
 		end
 	end
 end
@@ -3502,7 +3501,7 @@ end
 track(RunService.RenderStepped:Connect(function(dt)
 	if not Hub.Running then return end
 	local t = (os.clock() * 0.22) % 1
-	for _, entry in ipairs(shimmerTargets) do
+	for _, entry in ipairs(Hub.shimmerTargets) do
 		local g = entry.grad
 		if g and g.Parent then
 			local shift = ((t + entry.phase) % 1) * 1.4 - 0.7
@@ -3517,7 +3516,7 @@ if State.AutoCheckpoint then task.defer(startAutoCheckpointSequence) end
 
 function Hub.Unload()
 	Hub.Running = false
-	stopFly()
+	Hub.stopFly()
 	if Hub.LoopSoundObj then pcall(function() Hub.LoopSoundObj:Destroy() end) end
 	local customAtm = Lighting:FindFirstChild("VerxHubFogAtmosphere")
 	if customAtm then pcall(function() customAtm:Destroy() end) end
@@ -3541,7 +3540,4 @@ Notify({ title = "VERX HUB v8.23", dur = 3.5, lines = {
 	{ "info", "Pilih tab di bilah kiri • @" .. tostring(LP.Name) },
 } })
 
-end)
-if not __ok and __err then
-	warn("[VERX HUB] Runtime caught: " .. tostring(__err))
-end
+
