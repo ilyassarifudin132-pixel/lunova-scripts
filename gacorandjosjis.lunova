@@ -3461,7 +3461,6 @@ local function inspectEquippedItemsAndRobux(plr)
 		pcall(function()
 			local okInfo, info = pcall(function() return Market:GetProductInfo(aid, Enum.InfoType.Asset) end)
 			if okInfo and info then
-			if info then
 				if type(info.PriceInRobux) == "number" and info.PriceInRobux > 0 then
 					totalPrice += info.PriceInRobux
 					pricedCount += 1
@@ -3642,19 +3641,15 @@ function Hub.Unload()
 	local customFogPart = Workspace:FindFirstChild("VerxHubDenseFogPart")
 	if customFogPart then pcall(function() customFogPart:Destroy() end) end
 	for _, p in ipairs(Players:GetPlayers()) do
-		if p.Character then
-			for _, d in ipairs(p.Character:GetDescendants()) do
-				if d:IsA("WeldConstraint") and d.Name == "VerxRealCarryWeld" then
-					pcall(function() d:Destroy() end)
-				end
-			end
+		if p ~= LP then
+			clearCarryWeldsFor(p)
 		end
 	end
 	for _, c in ipairs(Hub.Conns) do pcall(function() c:Disconnect() end) end
 	pcall(function() gui:Destroy() end)
 end
 
-Notify({ title = "VERX HUB v8.24", dur = 3.5, lines = {
+Notify({ title = "VERX HUB v8.25", dur = 3.5, lines = {
 	{ "ok", "Semua tab & fitur siap digunakan" },
 	{ "info", "Pilih tab di bilah kiri • @" .. tostring(LP.Name) },
 } })
