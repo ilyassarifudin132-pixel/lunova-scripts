@@ -117,6 +117,7 @@ local State = {
 	UnlimitedTp = false,
 	CustomCoordStr = "",
 	TeleportPlayerToMe = false,
+	MountStuckCP1 = false,
 }
 
 local function lower(s) return string.lower(tostring(s or "")) end
@@ -1679,27 +1680,24 @@ local function collectMountNodes()
 		if typeof(pos) ~= "Vector3" or typeof(cf) ~= "CFrame" then return end
 		if pos.Magnitude < 1 or pos.Magnitude > 50000 then return end
 		for _, prev in ipairs(seenPositions) do
-			if (prev - pos).Magnitude < 6 then return end
+			if (prev - pos).Magnitude < 4.5 then return end
 		end
 		table.insert(seenPositions, pos)
 		table.insert(bucket, { obj = obj, name = fullName, pos = pos, cf = cf, order = idxNum })
 	end
 	for _, d in ipairs(Workspace:GetDescendants()) do
 		if not inPlayerChar(d) and not inCharacter(d) and not (gui and d:IsDescendantOf(gui)) then
-			-- Hindari mengambil Folder/Model induk besar jika sudah ada part anaknya
-			if d:IsA("BasePart") or d:IsA("SpawnLocation") or d:IsA("Attachment") then
-				local fullName = tostring(d.Name or "")
-				local anc = d.Parent
-				if anc and anc ~= Workspace and anc ~= Workspace:FindFirstChild("Terrain") then
-					fullName = tostring(anc.Name) .. "/" .. fullName
-				end
-				if isSummitCandidate(fullName) then
-					local pos, cf = extractPartPosAndCFrame(d)
-					pushUnique(summits, d, tostring(d.Name), pos, cf, parseOrderNumber(fullName))
-				elseif isCheckpointCandidate(d, fullName) then
-					local pos, cf = extractPartPosAndCFrame(d)
-					pushUnique(checkpoints, d, tostring(d.Name), pos, cf, parseOrderNumber(fullName))
-				end
+			local fullName = tostring(d.Name or "")
+			local anc = d.Parent
+			if anc and anc ~= Workspace and anc ~= Workspace:FindFirstChild("Terrain") then
+				fullName = tostring(anc.Name) .. "/" .. fullName
+			end
+			if isSummitCandidate(fullName) then
+				local pos, cf = extractPartPosAndCFrame(d)
+				pushUnique(summits, d, tostring(d.Name), pos, cf, parseOrderNumber(fullName))
+			elseif isCheckpointCandidate(d, fullName) then
+				local pos, cf = extractPartPosAndCFrame(d)
+				pushUnique(checkpoints, d, tostring(d.Name), pos, cf, parseOrderNumber(fullName))
 			end
 		end
 	end
@@ -1717,12 +1715,11 @@ end
 
 local function moveSafelyToTarget(node)
 	if not node or not node.cf then return end
-	local safeCF = node.cf + Vector3.new(0, 3.5, 0)
+	local safeCF = node.cf + Vector3.new(0, 3.0, 0)
 	if LP.Character then
 		pcall(function()
 			local r = rootOf(LP)
 			if r then
-				r.Anchored = false
 				r.AssemblyLinearVelocity = Vector3.zero
 				r.AssemblyAngularVelocity = Vector3.zero
 			end
@@ -1741,7 +1738,6 @@ local function moveSafelyToTarget(node)
 	local r = rootOf(LP)
 	if firetouchinterest and r and node.obj and node.obj:IsA("BasePart") then
 		pcall(firetouchinterest, r, node.obj, 0)
-		task.wait(0.05)
 		pcall(firetouchinterest, r, node.obj, 1)
 	end
 end
@@ -1752,26 +1748,44 @@ local function startAutoCheckpointSequence()
 	if MountRunner.active then return end
 	MountRunner.active = true
 	task.spawn(function()
-		while Hub.Running and State.AutoCheckpoint and MountRunner.token == myToken do
-			if not alive(LP) then task.wait(0.8); continue end
+		while Hub.Running and (State.AutoCheckpoint or (State.MountStuckCP1 and Hub.IsMount)) and MountRunner.token == myToken do
+			if not alive(LP) then task.wait(1); continue end
 			local checkpoints, summits = collectMountNodes()
-			if #checkpoints == 0 and #summits == 0 then
-				setStatus("Auto Checkpoint: part checkpoint tidak ditemukan")
-				task.wait(3); continue
+			if #checkpoints == 0 then
+				setStatus("Checkpoint: part checkpoint tidak ditemukan")
+				task.wait(4); continue
+			end
+			if State.MountStuckCP1 and Hub.IsMount then
+				local cp1 = checkpoints[1]
+				local curPos, curCF = extractPartPosAndCFrame(cp1.obj)
+				if curPos and curCF then cp1.pos, cp1.cf = curPos, curCF end
+				moveSafelyToTarget(cp1)
+				setStatus("Stuck CP 1 (" .. cp1.name .. ")")
+				local r = rootOf(LP)
+				if r and cp1.pos and (r.Position - cp1.pos).Magnitude > 14 then
+					moveSafelyToTarget(cp1)
+				end
+				task.wait(0.8)
+				continue
 			end
 			for idx, cp in ipairs(checkpoints) do
 				if not Hub.Running or not State.AutoCheckpoint or MountRunner.token ~= myToken then break end
+				if State.MountStuckCP1 and Hub.IsMount then break end
 				local curPos, curCF = extractPartPosAndCFrame(cp.obj)
 				if curPos and curCF then cp.pos, cp.cf = curPos, curCF end
 				moveSafelyToTarget(cp)
-				setStatus("CP " .. tostring(idx) .. "/" .. tostring(#checkpoints) .. " (" .. cp.name .. ")")
-				-- Tunggu singkat (2.5s) agar checkpoint ter-register lalu otomatis lanjut ke CP berikutnya
+				setStatus("CP " .. tostring(idx) .. "/" .. tostring(#checkpoints) .. " (" .. cp.name .. ") - 30s")
 				local elapsed = 0
-				while elapsed < 2.5 and Hub.Running and State.AutoCheckpoint and MountRunner.token == myToken do
-					task.wait(0.5); elapsed += 0.5
+				while elapsed < 30 and Hub.Running and State.AutoCheckpoint and MountRunner.token == myToken do
+					if State.MountStuckCP1 and Hub.IsMount then break end
+					task.wait(1); elapsed += 1
+					local r = rootOf(LP)
+					if r and cp.pos and (r.Position - cp.pos).Magnitude > 22 and alive(LP) then
+						moveSafelyToTarget(cp)
+					end
 				end
 			end
-			if Hub.Running and State.AutoCheckpoint and MountRunner.token == myToken then
+			if Hub.Running and State.AutoCheckpoint and not (State.MountStuckCP1 and Hub.IsMount) and MountRunner.token == myToken then
 				local targetSummit = summits[1]
 				if targetSummit then
 					moveSafelyToTarget(targetSummit)
@@ -1831,14 +1845,22 @@ addToggle("Gerak", "Terbang / Fly", "Terbang bebas ikuti kamera (Space/Shift nai
 addToggle("Gerak", "Nempel Dinding", "Tahan posisi saat menempel tembok (wallhop)", "WallStick", 18.12, nil, "All")
 addToggle("Gerak", "Tembus Tembok (Noclip)", "Lewati dinding & halangan obby/tower", "Noclip", 18.13, nil, "All")
 addToggle("Gerak", "Lompat Tanpa Batas", "Infinite jump di udara", "InfJump", 18.14, nil, "All")
-addToggle("Gerak", "Auto Checkpoint + Summit", "Otomatis ke CP 1, CP 2, dst lalu ke Summit", "AutoCheckpoint", 18.145, function(on)
+addToggle("Gerak", "Auto Checkpoint + Summit", "Semua map mount & all part, 30s/CP lalu Summit", "AutoCheckpoint", 18.145, function(on)
 	if on then
 		startAutoCheckpointSequence()
-	else
+	elseif not State.MountStuckCP1 then
 		MountRunner.token += 1
 		setStatus("")
 	end
 end, "All")
+addToggle("Gerak", "Stuck CP 1 (Mount)", "Kunci & jaga karakter tetap di Checkpoint 1 saja", "MountStuckCP1", 18.146, function(on)
+	if on and Hub.IsMount then
+		startAutoCheckpointSequence()
+	elseif not on and not State.AutoCheckpoint then
+		MountRunner.token += 1
+		setStatus("")
+	end
+end, "Mount")
 addToggle("Gerak", "Atur Speed/Jump/Gravitasi", "Aktifkan nilai custom di bawah", "CustomMove", 18.15, function(on)
 	if not on then
 		local hum = humOf(LP)
@@ -2498,139 +2520,6 @@ task.spawn(function()
 	end
 end)
 
-addSectionHeader("Teleport", "Add Player (Profil - Username - Add)", 33.97, "All")
-local addPlayerHolder = N("Frame", {
-	Name = "AddPlayerList",
-	Size = UDim2.new(1, 0, 0, 128),
-	BackgroundColor3 = T.Card,
-	BackgroundTransparency = 0.25,
-	LayoutOrder = 33.98,
-	ZIndex = 4,
-}, body)
-corner(addPlayerHolder, 11)
-addGlassSheen(addPlayerHolder, 11, 0.76, 0.93, 0.68)
-addPlayerHolder:SetAttribute("Tab", "Teleport")
-addPlayerHolder:SetAttribute("SearchKey", "add player tambah teman friend profil username")
-addPlayerHolder:SetAttribute("Mode", "All")
-
-local addPlayerScroll = N("ScrollingFrame", {
-	Size = UDim2.new(1, -8, 1, -8),
-	Position = UDim2.fromOffset(4, 4),
-	BackgroundTransparency = 1,
-	BorderSizePixel = 0,
-	ScrollBarThickness = 2,
-	CanvasSize = UDim2.new(),
-	AutomaticCanvasSize = Enum.AutomaticSize.Y,
-	ScrollingDirection = Enum.ScrollingDirection.Y,
-	ZIndex = 5,
-}, addPlayerHolder)
-N("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, addPlayerScroll)
-
-local function rebuildAddPlayerList()
-	for _, child in ipairs(addPlayerScroll:GetChildren()) do
-		if child:IsA("Frame") or child:IsA("TextLabel") then child:Destroy() end
-	end
-	local list = {}
-	for _, p in ipairs(Players:GetPlayers()) do
-		if p ~= LP then table.insert(list, p) end
-	end
-	if #list == 0 then
-		local emptyLbl = N("TextLabel", {
-			Size = UDim2.new(1, -6, 0, 28),
-			BackgroundTransparency = 1,
-			Text = "Tidak ada pemain lain di server saat ini.",
-			Font = Enum.Font.Gotham,
-			TextSize = 10,
-			TextColor3 = T.Muted,
-			TextXAlignment = Enum.TextXAlignment.Center,
-			ZIndex = 6,
-		}, addPlayerScroll)
-		emptyLbl.LayoutOrder = 1
-		return
-	end
-	for idx, p in ipairs(list) do
-		local pRow = N("Frame", {
-			Size = UDim2.new(1, -2, 0, 38),
-			BackgroundColor3 = T.Sidebar,
-			BackgroundTransparency = 0.25,
-			LayoutOrder = idx,
-			ZIndex = 6,
-		}, addPlayerScroll)
-		corner(pRow, 8)
-
-		local av = N("ImageLabel", {
-			Size = UDim2.fromOffset(26, 26),
-			Position = UDim2.fromOffset(5, 6),
-			BackgroundColor3 = T.SidebarActive,
-			BackgroundTransparency = 0.2,
-			Image = "https://www.roblox.com/headshot-thumbnail/image?userId=" .. tostring(p.UserId) .. "&width=150&height=150&format=png",
-			ScaleType = Enum.ScaleType.Crop,
-			ZIndex = 7,
-		}, pRow)
-		corner(av, 99)
-
-		N("TextLabel", {
-			Size = UDim2.new(1, -104, 0, 15),
-			Position = UDim2.fromOffset(36, 5),
-			BackgroundTransparency = 1,
-			Text = "@" .. tostring(p.Name),
-			Font = Enum.Font.GothamBold,
-			TextSize = 10,
-			TextColor3 = T.Text,
-			TextXAlignment = Enum.TextXAlignment.Left,
-			TextTruncate = Enum.TextTruncate.AtEnd,
-			ZIndex = 7,
-		}, pRow)
-
-		N("TextLabel", {
-			Size = UDim2.new(1, -104, 0, 13),
-			Position = UDim2.fromOffset(36, 20),
-			BackgroundTransparency = 1,
-			Text = (p.DisplayName and p.DisplayName ~= "" and p.DisplayName) or p.Name,
-			Font = Enum.Font.Gotham,
-			TextSize = 9,
-			TextColor3 = T.Muted,
-			TextXAlignment = Enum.TextXAlignment.Left,
-			TextTruncate = Enum.TextTruncate.AtEnd,
-			ZIndex = 7,
-		}, pRow)
-
-		local addBtn = N("TextButton", {
-			Size = UDim2.fromOffset(58, 24),
-			Position = UDim2.new(1, -63, 0.5, -12),
-			BackgroundColor3 = T.SidebarActive,
-			Text = "Add",
-			Font = Enum.Font.GothamBold,
-			TextSize = 10,
-			TextColor3 = T.Text,
-			ZIndex = 7,
-		}, pRow)
-		corner(addBtn, 6)
-		addGlassSheen(addBtn, 6, 0.74, 0.92, 0.65)
-
-		track(addBtn.MouseButton1Click:Connect(function()
-			local ok = pcall(function()
-				LP:RequestFriendship(p)
-			end)
-			if ok then
-				addBtn.Text = "Terkirim"
-				addBtn.BackgroundColor3 = T.Ok
-				notifyPlayerAction("Add Player", p, { { "ok", "Permintaan pertemanan dikirim ke @" .. p.Name } }, 3)
-			else
-				notifyPlayerAction("Add Player", p, { { "err", "Gagal mengirim ke @" .. p.Name } }, 3)
-			end
-		end))
-	end
-end
-
-rebuildAddPlayerList()
-track(Players.PlayerAdded:Connect(function()
-	if Hub.Running then task.defer(rebuildAddPlayerList) end
-end))
-track(Players.PlayerRemoving:Connect(function()
-	if Hub.Running then task.defer(rebuildAddPlayerList) end
-end))
-
 addSectionHeader("Teleport", "Navigasi Lokasi & Pemain", 34, "All")
 addToggle("Teleport", "Tarik Semua Player ke User", "Bawa player lain ke posisi user secara berkala", "TeleportPlayerToMe", 34.02, function(on)
 	if on then
@@ -3038,83 +2927,22 @@ track(RunService.RenderStepped:Connect(function()
 end))
 
 local flyBV, flyBG
-local flyActiveState = false
-local function keepArmsDownWhileFlying(ch)
-	if not ch then return end
-	local hum = ch:FindFirstChildOfClass("Humanoid")
-	if hum then
-		local animator = hum:FindFirstChildOfClass("Animator")
-		if animator then
-			for _, tr in ipairs(animator:GetPlayingAnimationTracks()) do
-				pcall(function() tr:Stop(0) end)
-			end
-		end
-	end
-	-- Rapetkan lengan ke samping badan (R6 & R15)
-	for _, m in ipairs(ch:GetDescendants()) do
-		if m:IsA("Motor6D") then
-			local n = m.Name
-			if n == "RightShoulder" or n == "LeftShoulder" or n == "Right Shoulder" or n == "Left Shoulder" then
-				pcall(function() m.Transform = CFrame.new() end)
-			end
-		end
-	end
-end
-
 local function stopFly()
 	if flyBV then pcall(function() flyBV:Destroy() end) flyBV = nil end
 	if flyBG then pcall(function() flyBG:Destroy() end) flyBG = nil end
-	if flyActiveState then
-		flyActiveState = false
-		local hum = humOf(LP)
-		if hum then
-			pcall(function()
-				hum.PlatformStand = false
-				hum.AutoRotate = true
-				hum:ChangeState(Enum.HumanoidStateType.GettingUp)
-			end)
-		end
-		local r = rootOf(LP)
-		if r then
-			pcall(function()
-				r.AssemblyLinearVelocity = Vector3.zero
-				r.AssemblyAngularVelocity = Vector3.zero
-			end)
-		end
-	end
 end
-
-track(RunService.RenderStepped:Connect(function(dt)
+track(RunService.RenderStepped:Connect(function()
 	if not Hub.Running or not State.Fly then
-		if flyBV or flyBG or flyActiveState then stopFly() end
+		if flyBV or flyBG then stopFly() end
 		return
 	end
-	local ch = LP.Character
 	local r, hum, cam = rootOf(LP), humOf(LP), Workspace.CurrentCamera
-	if not ch or not r or not hum or not cam then return end
-	flyActiveState = true
-	hum.PlatformStand = true
-	hum.AutoRotate = false
-	keepArmsDownWhileFlying(ch)
-
+	if not r or not hum or not cam then return end
 	if not flyBV or flyBV.Parent ~= r then
-		if flyBV then pcall(function() flyBV:Destroy() end) end
-		if flyBG then pcall(function() flyBG:Destroy() end) end
-		flyBV = Instance.new("BodyVelocity")
-		flyBV.MaxForce = Vector3.new(1e7, 1e7, 1e7)
-		flyBV.P = 12500
-		flyBV.Velocity = Vector3.zero
-		flyBV.Parent = r
-
-		flyBG = Instance.new("BodyGyro")
-		flyBG.MaxTorque = Vector3.new(1e7, 1e7, 1e7)
-		flyBG.P = 9000
-		flyBG.D = 500
-		flyBG.CFrame = r.CFrame
-		flyBG.Parent = r
+		stopFly()
+		flyBV = Instance.new("BodyVelocity"); flyBV.MaxForce = Vector3.new(9e5, 9e5, 9e5); flyBV.Parent = r
+		flyBG = Instance.new("BodyGyro"); flyBG.MaxTorque = Vector3.new(9e5, 9e5, 9e5); flyBG.P = 9e4; flyBG.Parent = r
 	end
-
-	local speed = tonumber(State.FlySpeed) or 60
 	local moveDir = hum.MoveDirection
 	local vel = Vector3.zero
 	if moveDir.Magnitude > 0.05 then
@@ -3122,18 +2950,12 @@ track(RunService.RenderStepped:Connect(function(dt)
 		local flatLook = Vector3.new(camLook.X, 0, camLook.Z)
 		if flatLook.Magnitude > 0.01 then flatLook = flatLook.Unit end
 		local yFactor = camLook.Y * (moveDir:Dot(flatLook))
-		vel = Vector3.new(moveDir.X, yFactor, moveDir.Z).Unit * speed
+		vel = (Vector3.new(moveDir.X, yFactor, moveDir.Z)).Unit * (State.FlySpeed or 60)
 	end
-	if UIS:IsKeyDown(Enum.KeyCode.Space) then vel += Vector3.new(0, speed, 0) end
-	if UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.LeftControl) then vel -= Vector3.new(0, speed, 0) end
-
-	r.AssemblyAngularVelocity = Vector3.zero
-	local alpha = math.clamp(dt * 14, 0.15, 0.5)
-	flyBV.Velocity = flyBV.Velocity:Lerp(vel, alpha)
-	-- Arah badan tegak stabil mengikuti arah pandang horizontal kamera agar tidak geter
-	local look = cam.CFrame.LookVector
-	local targetCF = CFrame.lookAt(r.Position, r.Position + Vector3.new(look.X, look.Y * 0.15, look.Z))
-	flyBG.CFrame = flyBG.CFrame:Lerp(targetCF, math.clamp(dt * 16, 0.18, 0.5))
+	if UIS:IsKeyDown(Enum.KeyCode.Space) then vel += Vector3.new(0, State.FlySpeed or 60, 0) end
+	if UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.LeftControl) then vel -= Vector3.new(0, State.FlySpeed or 60, 0) end
+	flyBV.Velocity = flyBV.Velocity:Lerp(vel, 0.35)
+	flyBG.CFrame = flyBG.CFrame:Lerp(cam.CFrame, 0.4)
 end))
 
 track(RunService.Stepped:Connect(function()
@@ -3379,7 +3201,7 @@ track(RunService.RenderStepped:Connect(function(dt)
 end))
 
 refreshView()
-if State.AutoCheckpoint then task.defer(startAutoCheckpointSequence) end
+if State.AutoCheckpoint or (State.MountStuckCP1 and Hub.IsMount) then task.defer(startAutoCheckpointSequence) end
 
 function Hub.Unload()
 	Hub.Running = false
