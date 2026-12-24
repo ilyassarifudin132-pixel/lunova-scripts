@@ -3367,15 +3367,17 @@ end
 
 local function formatJoinDateIndonesian(userId, accountAgeDays)
 	if type(accountAgeDays) == "number" and accountAgeDays >= 0 then
-		local nowUtc = os.time()
-		local joinTs = math.max(0, nowUtc - math.floor(accountAgeDays * 86400))
-		local dt = os.date("!*t", joinTs)
-		local months = {
-			"Januari", "Februari", "Maret", "April", "Mei", "Juni",
-			"Juli", "Agustus", "September", "Oktober", "November", "Desember"
-		}
-		if dt and dt.day and dt.month and dt.year then
-			return string.format("%02d - %s - %d (%d hari)", dt.day, months[dt.month] or tostring(dt.month), dt.year, math.floor(accountAgeDays))
+		local okTime, nowUtc = pcall(function() return os.time() end)
+		if okTime and type(nowUtc) == "number" then
+			local joinTs = math.max(0, nowUtc - math.floor(accountAgeDays * 86400))
+			local okDate, dt = pcall(function() return os.date("!*t", joinTs) end)
+			local months = {
+				"Januari", "Februari", "Maret", "April", "Mei", "Juni",
+				"Juli", "Agustus", "September", "Oktober", "November", "Desember"
+			}
+			if okDate and type(dt) == "table" and dt.day and dt.month and dt.year then
+				return string.format("%02d - %s - %d (%d hari)", dt.day, months[dt.month] or tostring(dt.month), dt.year, math.floor(accountAgeDays))
+			end
 		end
 	end
 	return "Umur akun: " .. tostring(accountAgeDays or "?") .. " hari (ID: " .. tostring(userId) .. ")"
@@ -3457,7 +3459,8 @@ local function inspectEquippedItemsAndRobux(plr)
 	for i = 1, math.min(#assetIds, 12) do
 		local aid = assetIds[i]
 		pcall(function()
-			local info = Market:GetProductInfo(aid, Enum.InfoType.Asset)
+			local okInfo, info = pcall(function() return Market:GetProductInfo(aid, Enum.InfoType.Asset) end)
+			if okInfo and info then
 			if info then
 				if type(info.PriceInRobux) == "number" and info.PriceInRobux > 0 then
 					totalPrice += info.PriceInRobux
@@ -3651,7 +3654,7 @@ function Hub.Unload()
 	pcall(function() gui:Destroy() end)
 end
 
-Notify({ title = "VERX HUB v8.23", dur = 3.5, lines = {
+Notify({ title = "VERX HUB v8.24", dur = 3.5, lines = {
 	{ "ok", "Semua tab & fitur siap digunakan" },
 	{ "info", "Pilih tab di bilah kiri • @" .. tostring(LP.Name) },
 } })
