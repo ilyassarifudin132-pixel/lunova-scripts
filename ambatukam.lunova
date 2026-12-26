@@ -1,7 +1,7 @@
 --[[
 	VERX HUB | v8.24   Split Sidebar GUI Edition (No Limit / Register-Safe)
-	Merged v6 (Slider & Tuning Tab + Modern Sliders) with v5 (Full Split-Sidebar GUI,
-	Notifications, Mode/Gerak/Visual/Teleport/Server/Sistem/LiveChat/AvaPreview, ESP, Fly, Unload).
+	Model GUI terinspirasi tata letak sidebar kiri + area konten kanan dengan artwork latar,
+	tab navigasi, kotak pencarian/filter, serta notifikasi kartu di kanan atas.
 ]]
 
 local ENV = (type(getgenv) == "function" and pcall(getgenv) and getgenv()) or _G
@@ -86,7 +86,6 @@ local State = {
 	AutoSafeSpot = false,
 	AutoReplay = true,
 	Fly = false,
-	FlySpeedPct = 50,
 	AutoCheckpoint = false,
 	WallStick = false,
 	Noclip = false,
@@ -99,17 +98,12 @@ local State = {
 	NoFog = false,
 	CustomFog = false,
 	FogDensityVal = 0.8,
-	FogDensityPct = 80,
 	FogColorStr = "185, 200, 220",
 	FreeZoom = false,
 	FovVal = 70,
 	AntiLag = false,
 	VisualHD = false,
 	HDSharpness = false,
-	HDContrastPct = 50,
-	HDSaturationPct = 50,
-	HDWeatherPct = 50,
-	HDSeasonPct = 50,
 	ShaderCategory = "shader",
 	ShaderPreset = "siang",
 	ShaderWeather = "cerah",
@@ -125,6 +119,13 @@ local State = {
 	CustomCoordStr = "",
 	TeleportPlayerToMe = false,
 	Language = "en",
+	FlyRec50 = false,
+	HDRec50 = false,
+	FogRec50 = false,
+	ZoomRec50 = false,
+	CustomSpeedEnabled = false,
+	CustomJumpEnabled = false,
+	CustomGravityEnabled = false,
 }
 
 local function lower(s) return string.lower(tostring(s or "")) end
@@ -151,7 +152,6 @@ local I18N_DICT = {
 	["Ringkasan"] = { en = "Overview", id = "Ringkasan" },
 	["Fitur & Mode"] = { en = "Features & Modes", id = "Fitur & Mode" },
 	["Gerak & Obby"] = { en = "Movement & Obby", id = "Gerak & Obby" },
-	["Slider & Tuning"] = { en = "Slider & Tuning", id = "Slider & Tuning" },
 	["Visual & ESP"] = { en = "Visual & ESP", id = "Visual & ESP" },
 	["Pemain & TP"] = { en = "Players & TP", id = "Pemain & TP" },
 	["Server & ID"] = { en = "Server & ID", id = "Server & ID" },
@@ -169,7 +169,7 @@ local I18N_DICT = {
 	["PEMAIN SERVER"] = { en = "SERVER PLAYERS", id = "PEMAIN SERVER" },
 	["Di Dalam Game"] = { en = "In Game", id = "Di Dalam Game" },
 	["Akses Cepat Semua Fitur"] = { en = "Quick Access to All Features", id = "Akses Cepat Semua Fitur" },
-	["Klik tab Fitur / Mode, Gerak, Slider, Visual, Teleport, Server, atau Sistem di bilah kiri."] = { en = "Click the Features / Modes, Movement, Slider, Visual, Teleport, Server, or System tab on the left sidebar.", id = "Klik tab Fitur / Mode, Gerak, Slider, Visual, Teleport, Server, atau Sistem di bilah kiri." },
+	["Klik tab Fitur / Mode, Gerak, Visual, Teleport, Server, atau Sistem di bilah kiri."] = { en = "Click the Features / Modes, Movement, Visual, Teleport, Server, or System tab on the left sidebar.", id = "Klik tab Fitur / Mode, Gerak, Visual, Teleport, Server, atau Sistem di bilah kiri." },
 	["Pintasan: RightShift untuk tampil/sembunyikan panel"] = { en = "Shortcut: RightShift to show/hide panel", id = "Pintasan: RightShift untuk tampil/sembunyikan panel" },
 	["Tempur & Aksi Cepat"] = { en = "Combat & Quick Actions", id = "Tempur & Aksi Cepat" },
 	["Navigasi Gerak & Rintangan"] = { en = "Movement & Obstacle Navigation", id = "Navigasi Gerak & Rintangan" },
@@ -731,7 +731,6 @@ local T = {
 	Text = Color3.fromRGB(245, 245, 248),
 	Muted = Color3.fromRGB(165, 165, 175),
 	Accent = Color3.fromRGB(220, 220, 230),
-	SliderFill = Color3.fromRGB(92, 184, 255),
 	Off = Color3.fromRGB(58, 58, 66),
 	Ok = Color3.fromRGB(102, 224, 156),
 }
@@ -1069,13 +1068,6 @@ local function addTabIcon(parent, tabKey, col)
 		local ring = N("Frame", { Size = UDim2.fromOffset(9, 9), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(8, 8), BackgroundTransparency = 1, ZIndex = 4 }, ic)
 		corner(ring, 99)
 		N("UIStroke", { Thickness = 1.5, Color = col }, ring)
-	elseif tabKey == "Slider" then
-		bar(ic, 12, 2, 8, 5, 0, col)
-		local k1 = N("Frame", { Size = UDim2.fromOffset(5, 5), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(10.5, 5), BackgroundColor3 = col, BorderSizePixel = 0, ZIndex = 4 }, ic)
-		corner(k1, 99)
-		bar(ic, 12, 2, 8, 11, 0, col)
-		local k2 = N("Frame", { Size = UDim2.fromOffset(5, 5), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(5.5, 11), BackgroundColor3 = col, BorderSizePixel = 0, ZIndex = 4 }, ic)
-		corner(k2, 99)
 	elseif tabKey == "HideSeek" or tabKey == "HideSeek1" or tabKey == "HideSeek2" then
 		drawAvatarMini(ic, 6, 2.5, 8, col)
 		bar(ic, 7, 1.6, 11.5, 12.5, 45, col)
@@ -1307,7 +1299,7 @@ N("TextLabel", {
 N("TextLabel", {
 	Size = UDim2.new(1, -18, 0, 32), Position = UDim2.fromOffset(12, 28),
 	BackgroundTransparency = 1,
-	Text = "Klik tab Fitur / Mode, Gerak, Slider, Visual, Teleport, Server, atau Sistem di bilah kiri.",
+	Text = "Klik tab Fitur / Mode, Gerak, Visual, Teleport, Server, atau Sistem di bilah kiri.",
 	Font = Enum.Font.Gotham, TextSize = 10, TextColor3 = T.Muted,
 	TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, ZIndex = 7,
 }, infoBannerCard)
@@ -1404,13 +1396,13 @@ local function refreshView()
 	local sectionName = "Ringkasan"
 	if activeTab == "Mode" then sectionName = "Fitur & Mode"
 	elseif activeTab == "Gerak" then sectionName = "Gerak & Rintangan"
-	elseif activeTab == "Slider" then sectionName = "Slider & Tuning"
 	elseif activeTab == "Visual" then sectionName = "Visual & Kamera"
 	elseif activeTab == "Teleport" then sectionName = "Pemain & Teleport"
 	elseif activeTab == "Server" then sectionName = "Server & Jaringan"
 	elseif activeTab == "Sistem" then sectionName = "Sistem & Audio"
 	elseif activeTab == "AvaPreview" then sectionName = "Ava Preview"
 	elseif activeTab == "LiveChat" then sectionName = "Live Chat"
+	elseif activeTab == "CustomMoveTab" then sectionName = "Custom Speed / Jump / Gravity & Rec 50%"
 	end
 	pageTitleLbl.Text = "VERX HUB"
 	if pageSubLbl then pageSubLbl.Text = sectionName .. "  |  Verx Hub" end
@@ -1419,12 +1411,11 @@ local function refreshView()
 	if modeBadgeIcon then
 		pcall(function() modeBadgeIcon:Destroy() end)
 		local badgeKind = activeTab == "Mode" and "OneTap"
-			or activeTab == "Slider" and "Slider"
 			or activeTab == "Visual" and "Visual"
 			or activeTab == "Teleport" and "Teleport"
 			or activeTab == "Server" and "Server"
 			or activeTab == "LiveChat" and "LiveChat"
-			or activeTab == "Gerak" and "Mount"
+			or (activeTab == "Gerak" or activeTab == "CustomMoveTab") and "Mount"
 			or "Overview"
 		modeBadgeIcon = addTabIcon(topBar, badgeKind, T.Accent)
 		modeBadgeIcon.Position = UDim2.new(0, 10, 0.5, -8)
@@ -1469,13 +1460,13 @@ end
 createTabButton("Overview", "Ringkasan", 1, "Overview")
 createTabButton("Mode", "Fitur & Mode", 2, "OneTap")
 createTabButton("Gerak", "Gerak & Obby", 3, "Mount")
-createTabButton("Slider", "Slider & Tuning", 4, "Slider")
-createTabButton("Visual", "Visual & ESP", 5, "Visual")
-createTabButton("Teleport", "Pemain & TP", 6, "Teleport")
-createTabButton("Server", "Server & ID", 7, "Server")
-createTabButton("Sistem", "Sistem & Audio", 8, "Sistem")
-createTabButton("LiveChat", "Live Chat", 9, "LiveChat")
-createTabButton("AvaPreview", "Ava Preview", 10, "Overview")
+createTabButton("Visual", "Visual & ESP", 4, "Visual")
+createTabButton("Teleport", "Pemain & TP", 5, "Teleport")
+createTabButton("Server", "Server & ID", 6, "Server")
+createTabButton("Sistem", "Sistem & Audio", 7, "Sistem")
+createTabButton("LiveChat", "Live Chat", 8, "LiveChat")
+createTabButton("AvaPreview", "Ava Preview", 9, "Overview")
+createTabButton("CustomMoveTab", "Custom & Rec", 10, "Mount")
 
 track(searchBox:GetPropertyChangedSignal("Text"):Connect(refreshView))
 
@@ -1525,7 +1516,7 @@ local function addToggle(tabName, title, desc, key, order, cb, mode)
 
 	local function render()
 		local on = State[key]
-		sw.BackgroundColor3 = on and T.SliderFill or T.Off
+		sw.BackgroundColor3 = on and T.Accent or T.Off
 		knob.Position = on and UDim2.fromOffset(23, 3) or UDim2.fromOffset(3, 3)
 	end
 	render()
@@ -1550,104 +1541,138 @@ local function addButton(tabName, order, text, mode)
 	return b
 end
 
-local function addSlider(tabName, title, subText, minVal, maxVal, defaultVal, key, order, cb, suffix, mode)
-	suffix = suffix or ""
-	local curVal = tonumber(State[key])
-	if curVal == nil then curVal = defaultVal end
-	curVal = math.clamp(curVal, minVal, maxVal)
-	State[key] = curVal
+local function addRecLabelBelow(tabName, textStr, order, mode)
+	local lbl = N("TextLabel", {
+		Size = UDim2.new(1, -8, 0, 16), BackgroundTransparency = 1, LayoutOrder = order,
+		Text = "  " .. tostring(textStr or "Rekomend 50%"),
+		Font = Enum.Font.GothamBold, TextSize = 9,
+		TextColor3 = Color3.fromRGB(102, 224, 156),
+		TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 4,
+	}, body)
+	lbl:SetAttribute("Tab", tabName)
+	lbl:SetAttribute("SearchKey", tostring(textStr or "rekomend 50%") .. " recommended")
+	lbl:SetAttribute("Mode", mode or "All")
+	return lbl
+end
 
-	local rowH = (subText and subText ~= "") and 48 or 38
+local function addSliderControl(tabName, title, minVal, maxVal, defaultVal, stepVal, order, onChange, mode)
 	local row = N("Frame", {
-		Size = UDim2.new(1, 0, 0, rowH), BackgroundColor3 = T.Card,
+		Size = UDim2.new(1, 0, 0, 44), BackgroundColor3 = T.Card,
 		BackgroundTransparency = 0.22, LayoutOrder = order, ZIndex = 4,
 	}, body)
-	corner(row, 11)
-	addGlassSheen(row, 11, 0.78, 0.94, 0.70)
+	corner(row, 10)
+	addGlassSheen(row, 10, 0.78, 0.94, 0.70)
 	row:SetAttribute("Tab", tabName)
-	row:SetAttribute("SearchKey", title .. " " .. tostring(subText or ""))
+	row:SetAttribute("SearchKey", title .. " slider bar atur")
 	row:SetAttribute("Mode", mode or "All")
 
-	N("TextLabel", {
-		Size = UDim2.new(0.46, 0, 0, 18), Position = UDim2.fromOffset(12, subText and 6 or 10),
+	local titleLbl = N("TextLabel", {
+		Size = UDim2.new(0.68, -10, 0, 16), Position = UDim2.fromOffset(10, 4),
 		BackgroundTransparency = 1, Text = title, Font = Enum.Font.GothamBold,
-		TextSize = 11, TextColor3 = T.Text, TextXAlignment = Enum.TextXAlignment.Left,
+		TextSize = 10, TextColor3 = T.Text, TextXAlignment = Enum.TextXAlignment.Left,
 		TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 5,
 	}, row)
 
-	if subText and subText ~= "" then
-		N("TextLabel", {
-			Size = UDim2.new(0.50, 0, 0, 14), Position = UDim2.fromOffset(12, 26),
-			BackgroundTransparency = 1, Text = subText, Font = Enum.Font.Gotham,
-			TextSize = 9, TextColor3 = T.SliderFill, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 5,
-		}, row)
-	end
-
 	local valLbl = N("TextLabel", {
-		Size = UDim2.fromOffset(42, 18), Position = UDim2.new(1, -168, 0.5, -9),
-		BackgroundTransparency = 1, Text = tostring(math.floor(curVal + 0.5)) .. suffix,
-		Font = Enum.Font.GothamMedium, TextSize = 10, TextColor3 = T.Muted,
-		TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 5,
+		Size = UDim2.new(0.32, -10, 0, 16), Position = UDim2.new(0.68, 0, 0, 4),
+		BackgroundTransparency = 1, Text = tostring(defaultVal), Font = Enum.Font.GothamBold,
+		TextSize = 10, TextColor3 = Color3.fromRGB(92, 175, 255), TextXAlignment = Enum.TextXAlignment.Right,
+		ZIndex = 5,
 	}, row)
 
 	local trackBg = N("Frame", {
-		Size = UDim2.fromOffset(112, 5), Position = UDim2.new(1, -120, 0.5, -2),
-		BackgroundColor3 = Color3.fromRGB(48, 52, 62), BorderSizePixel = 0, ZIndex = 5,
+		Size = UDim2.new(1, -24, 0, 6), Position = UDim2.fromOffset(12, 27),
+		BackgroundColor3 = T.Off, BorderSizePixel = 0, ZIndex = 5,
 	}, row)
 	corner(trackBg, 99)
 
 	local fillBar = N("Frame", {
-		Size = UDim2.fromScale((curVal - minVal) / math.max(1e-5, maxVal - minVal), 1),
-		BackgroundColor3 = T.SliderFill, BorderSizePixel = 0, ZIndex = 6,
+		Size = UDim2.fromScale(0, 1), Position = UDim2.fromScale(0, 0),
+		BackgroundColor3 = Color3.fromRGB(92, 175, 255), BorderSizePixel = 0, ZIndex = 6,
 	}, trackBg)
 	corner(fillBar, 99)
 
-	local knob = N("Frame", {
-		Size = UDim2.fromOffset(13, 13), AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.fromScale((curVal - minVal) / math.max(1e-5, maxVal - minVal), 0.5),
-		BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, ZIndex = 7,
+	local knobBtn = N("TextButton", {
+		Size = UDim2.fromOffset(14, 14), AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0, 0, 0.5, 0), BackgroundColor3 = Color3.new(1, 1, 1),
+		Text = "", AutoButtonColor = false, ZIndex = 7,
 	}, trackBg)
-	corner(knob, 99)
+	corner(knobBtn, 99)
 
 	local hitBtn = N("TextButton", {
-		Size = UDim2.new(1, 16, 0, 26), AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.fromScale(0.5, 0.5), BackgroundTransparency = 1, Text = "", ZIndex = 8,
+		Size = UDim2.new(1, 0, 0, 22), Position = UDim2.new(0, 0, 0.5, -11),
+		BackgroundTransparency = 1, Text = "", AutoButtonColor = false, ZIndex = 6,
 	}, trackBg)
 
-	local dragging = false
-	local function setFromAlpha(alpha)
-		alpha = math.clamp(alpha, 0, 1)
-		local val = minVal + (maxVal - minVal) * alpha
-		val = math.floor(val + 0.5)
-		State[key] = val
-		fillBar.Size = UDim2.fromScale(alpha, 1)
-		knob.Position = UDim2.fromScale(alpha, 0.5)
-		valLbl.Text = tostring(val) .. suffix
-		if cb then pcall(cb, val) end
+	local curVal = tonumber(defaultVal) or minVal
+	local function setSliderVal(raw, fireCb)
+		local v = math.clamp(tonumber(raw) or minVal, minVal, maxVal)
+		if stepVal and stepVal > 0 then
+			v = math.floor((v / stepVal) + 0.5) * stepVal
+			v = math.clamp(v, minVal, maxVal)
+		end
+		curVal = v
+		local pct = (maxVal > minVal) and ((v - minVal) / (maxVal - minVal)) or 0
+		pct = math.clamp(pct, 0, 1)
+		fillBar.Size = UDim2.fromScale(pct, 1)
+		knobBtn.Position = UDim2.new(pct, 0, 0.5, 0)
+		if stepVal and stepVal < 1 then
+			valLbl.Text = string.format("%.2f", v)
+		else
+			valLbl.Text = tostring(math.floor(v * 100 + 0.5) / 100)
+		end
+		if fireCb and onChange then pcall(onChange, v) end
 	end
 
-	local function updateFromInput(posX)
+	setSliderVal(curVal, false)
+
+	local sliding = false
+	local function updateFromX(posX)
 		local absPos = trackBg.AbsolutePosition.X
 		local absSize = math.max(1, trackBg.AbsoluteSize.X)
-		setFromAlpha((posX - absPos) / absSize)
+		local pct = math.clamp((posX - absPos) / absSize, 0, 1)
+		setSliderVal(minVal + pct * (maxVal - minVal), true)
 	end
 
-	track(hitBtn.InputBegan:Connect(function(i)
-		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-			dragging = true
-			updateFromInput(i.Position.X)
+	local function beginSlide(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			sliding = true
+			updateFromX(input.Position.X)
+		end
+	end
+
+	track(hitBtn.InputBegan:Connect(beginSlide))
+	track(knobBtn.InputBegan:Connect(beginSlide))
+	track(UIS.InputChanged:Connect(function(input)
+		if sliding and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			updateFromX(input.Position.X)
 		end
 	end))
-	track(UIS.InputChanged:Connect(function(i)
-		if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
-			updateFromInput(i.Position.X)
+	track(UIS.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			sliding = false
 		end
 	end))
-	track(UIS.InputEnded:Connect(function(i)
-		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-			if dragging then dragging = false; save() end
-		end
-	end))
+
+	return { row = row, setValue = setSliderVal, getValue = function() return curVal end, titleLbl = titleLbl, valLbl = valLbl }
+end
+
+local function addCustomInputBox(tabName, defaultText, placeholder, searchKey, order, onFocusLost, mode)
+	local box = N("TextBox", {
+		Size = UDim2.new(1, 0, 0, 24), BackgroundColor3 = T.Card, BackgroundTransparency = 0.2,
+		Text = tostring(defaultText or ""), PlaceholderText = tostring(placeholder or ""),
+		ClearTextOnFocus = false, Font = Enum.Font.Gotham, TextSize = 11,
+		TextColor3 = T.Text, PlaceholderColor3 = T.Muted, LayoutOrder = order, ZIndex = 4,
+	}, body)
+	corner(box, 6)
+	addGlassSheen(box, 6, 0.78, 0.94, 0.68)
+	box:SetAttribute("Tab", tabName)
+	box:SetAttribute("SearchKey", searchKey or "")
+	box:SetAttribute("Mode", mode or "All")
+	if onFocusLost then
+		track(box.FocusLost:Connect(function() pcall(onFocusLost, box) end))
+	end
+	return box
 end
 
 statusLbl = N("TextLabel", {
@@ -2090,7 +2115,24 @@ end
 local OrigGravity = Workspace.Gravity
 do
 	addSectionHeader("Gerak", "Navigasi Gerak & Rintangan", 18.1, "All")
-	addToggle("Gerak", "Terbang / Fly", "Terbang bebas ikuti kamera (Space/Shift naik turun)", "Fly", 18.11, nil, "All")
+	addToggle("Gerak", "Terbang / Fly", "Terbang bebas ikuti kamera (Space/Shift naik turun)", "Fly", 18.11, function(on)
+		if on and State.FlyRec50 then
+			State.FlySpeed = 30; save()
+		end
+	end, "All")
+	addRecLabelBelow("Gerak", "Rekomend 50%", 18.112, "All")
+	addToggle("Gerak", "Rekomend 50% (Fly Stabil)", "Mode terbang stabil 50% kecepatan (30 stud/s)", "FlyRec50", 18.114, function(on)
+		if on then
+			State.FlySpeed = 30
+			Notify({ title = "Fly Rekomend 50%", key = "fly_rec50", dur = 2.5, lines = { { "ok", "Fly stabil 50% aktif (Speed: 30)" } } })
+		else
+			State.FlySpeed = 60
+		end
+		save()
+	end, "All")
+	addSliderControl("Gerak", "Kecepatan Fly (Fly Speed)", 10, 150, tonumber(State.FlySpeed) or 60, 1, 18.116, function(v)
+		State.FlySpeed = v; save()
+	end, "All")
 	addToggle("Gerak", "Nempel Dinding", "Tahan posisi saat menempel tembok (wallhop)", "WallStick", 18.12, nil, "All")
 	addToggle("Gerak", "Tembus Tembok (Noclip)", "Lewati dinding & halangan obby/tower", "Noclip", 18.13, nil, "All")
 	addToggle("Gerak", "Lompat Tanpa Batas", "Infinite jump di udara", "InfJump", 18.14, nil, "All")
@@ -2219,79 +2261,6 @@ local function applyCustomFog(on)
 	end)
 end
 
-local function applyHDSliders()
-	local cc = Lighting:FindFirstChild("VerxHD_CC") or Instance.new("ColorCorrectionEffect")
-	cc.Name = "VerxHD_CC"; cc.Parent = Lighting
-	local atm = Lighting:FindFirstChild("VerxHD_Atm") or Instance.new("Atmosphere")
-	atm.Name = "VerxHD_Atm"; atm.Parent = Lighting
-
-	local con = ((tonumber(State.HDContrastPct) or 50) - 50) / 50 * 0.6
-	local sat = ((tonumber(State.HDSaturationPct) or 50) - 50) / 50 * 0.8
-	local wea = (tonumber(State.HDWeatherPct) or 50) / 100
-	local sea = (tonumber(State.HDSeasonPct) or 50) / 100
-
-	cc.Enabled = true
-	cc.Contrast = con
-	cc.Saturation = sat
-	atm.Haze = wea * 6.0
-	atm.Density = 0.1 + (wea * 0.45)
-	local warmCol = Color3.fromRGB(255, 220, 175)
-	local coolCol = Color3.fromRGB(190, 220, 255)
-	cc.TintColor = coolCol:Lerp(warmCol, sea)
-end
-
--- Tab Baru: Slider & Tuning
-do
-	addSectionHeader("Slider", "Fly & Movement Sliders", 1, "All")
-	addToggle("Slider", "Terbang / Fly", "Aktifkan terbang bebas ikuti kamera", "Fly", 2, nil, "All")
-	addSlider("Slider", "Fly Speed", "Rekomendasi: 50%", 0, 100, 50, "FlySpeedPct", 3, function(val)
-		State.FlySpeed = math.max(10, val * 1.2)
-	end, "%", "All")
-	addSlider("Slider", "Custom Speed", "Kecepatan jalan (default 16)", 16, 200, 16, "WalkSpeedVal", 4, function(val)
-		State.CustomMove = true
-		local hum = humOf(LP)
-		if hum then hum.WalkSpeed = val end
-	end, "", "All")
-	addSlider("Slider", "Custom Jump", "Kekuatan lompat (default 50)", 50, 250, 50, "JumpPowerVal", 5, function(val)
-		State.CustomMove = true
-		local hum = humOf(LP)
-		if hum then hum.UseJumpPower = true; hum.JumpPower = val end
-	end, "", "All")
-	addSlider("Slider", "Custom Gravity", "Gravitasi dunia (default 196)", 10, 400, math.floor(OrigGravity), "GravityVal", 6, function(val)
-		State.CustomMove = true
-		Workspace.Gravity = val
-	end, "", "All")
-
-	addSectionHeader("Slider", "Fog & Zoom Sliders", 10, "All")
-	addToggle("Slider", "Efek Kabut (Fog)", "Aktifkan kabut atmosfer", "CustomFog", 11, function(on)
-		if on then State.NoFog = false end
-		applyCustomFog(on)
-	end, "All")
-	addSlider("Slider", "Fog Density", "Kepadatan kabut (0-100%)", 0, 100, 80, "FogDensityPct", 12, function(val)
-		State.FogDensityVal = math.clamp((tonumber(val) or 80) / 100, 0.05, 1)
-		if State.CustomFog then applyCustomFog(true) end
-	end, "%", "All")
-	addToggle("Slider", "Zoom Bebas & FOV", "Aktifkan batas zoom bebas & FOV", "FreeZoom", 13, function(on)
-		if not on then
-			LP.CameraMaxZoomDistance = OrigMaxZoom; LP.CameraMinZoomDistance = OrigMinZoom
-			local cam = Workspace.CurrentCamera
-			if cam then cam.FieldOfView = 70 end
-		end
-	end, "All")
-	addSlider("Slider", "Camera Zoom / FOV", "Atur FOV kamera (20-120)", 20, 120, 70, "FovVal", 14, function(val)
-		if State.FreeZoom then
-			local cam = Workspace.CurrentCamera
-			if cam then cam.FieldOfView = val end
-		end
-	end, "", "All")
-
-	addSectionHeader("Slider", "HD Color, Weather & Season Sliders", 20, "All")
-	addSlider("Slider", "HD Kontras Warna", "Sesuaikan kontras (default 50%)", 0, 100, 50, "HDContrastPct", 21, applyHDSliders, "%", "All")
-	addSlider("Slider", "HD Saturasi Warna", "Sesuaikan ketajaman warna (50%)", 0, 100, 50, "HDSaturationPct", 22, applyHDSliders, "%", "All")
-	addSlider("Slider", "HD Cuaca (Haze)", "Intensitas cuaca/kabut (50%)", 0, 100, 50, "HDWeatherPct", 23, applyHDSliders, "%", "All")
-	addSlider("Slider", "HD Musim (Tone)", "Dingin (0%) <-> Hangat (100%)", 0, 100, 50, "HDSeasonPct", 24, applyHDSliders, "%", "All")
-end
-
 do
 	local function applyAntiLag(on)
 		if not on then return end
@@ -2327,6 +2296,15 @@ do
 		if on then State.NoFog = false end
 		applyCustomFog(on)
 	end, "All")
+	addRecLabelBelow("Visual", "Rekomend 50%", 33.312, "All")
+	addToggle("Visual", "Fog Rekomend 50%", "Kepadatan kabut seimbang 50% (0.50)", "FogRec50", 33.314, function(on)
+		if on then
+			State.NoFog = false; State.CustomFog = true; State.FogDensityVal = 0.5
+			applyCustomFog(true)
+			Notify({ title = "Fog Rekomend 50%", key = "fog_rec50", dur = 2.5, lines = { { "ok", "Kabut 50% aktif (Density: 0.50)" } } })
+		end
+		save()
+	end, "All")
 
 	local fogDensityInput = N("TextBox", {
 		Size = UDim2.new(1, 0, 0, 24), BackgroundColor3 = T.Card, BackgroundTransparency = 0.2,
@@ -2339,7 +2317,6 @@ do
 		local n = tonumber(fogDensityInput.Text)
 		if n then
 			State.FogDensityVal = math.clamp(n, 0, 1)
-			State.FogDensityPct = math.floor(State.FogDensityVal * 100 + 0.5)
 			save()
 			if State.CustomFog then applyCustomFog(true) end
 		end
@@ -2365,6 +2342,16 @@ do
 			local cam = Workspace.CurrentCamera
 			if cam then cam.FieldOfView = 70 end
 		end
+	end, "All")
+	addRecLabelBelow("Visual", "Rekomend 50%", 33.41, "All")
+	addToggle("Visual", "Zoom Rekomend 50%", "FOV & jarak pandang nyaman 50% (FOV 85)", "ZoomRec50", 33.42, function(on)
+		if on then
+			State.FreeZoom = true; State.FovVal = 85
+			local cam = Workspace.CurrentCamera
+			if cam then cam.FieldOfView = 85 end
+			Notify({ title = "Zoom Rekomend 50%", key = "zoom_rec50", dur = 2.5, lines = { { "ok", "Zoom 50% aktif (FOV: 85)" } } })
+		end
+		save()
 	end, "All")
 
 	local fovInput = N("TextBox", {
@@ -2482,6 +2469,31 @@ do
 	addSectionHeader("Visual", "Visual HD & Preset Waktu", 33.7, "All")
 	addToggle("Visual", "Grafis Tajam (HD Sharpness)", "Tingkatkan kontras & saturasi warna", "HDSharpness", 33.71, function()
 		if State.VisualHD then applyShaderSystem() end
+	end, "All")
+	addRecLabelBelow("Visual", "Rekomend 50%", 33.712, "All")
+	addToggle("Visual", "HD Rekomend 50% (Kontras/Warna/Cuaca/Musim)", "Setelan seimbang 50% untuk kontras warna, cuaca & musim", "HDRec50", 33.714, function(on)
+		if on then
+			State.HDSharpness = true
+			State.ShaderCategory = "shader warna ringan"
+			State.ShaderPreset = "siang"
+			State.ShaderWeather = "cerah"
+			State.ShaderSeason = "musim semi"
+			applyShaderSystem()
+			Notify({ title = "HD Rekomend 50%", key = "hd_rec50", dur = 2.5, lines = { { "ok", "Kontras, warna, cuaca & musim 50% aktif" } } })
+		end
+		save()
+	end, "All")
+	addSliderControl("Visual", "Kontras & Saturasi Warna (HD)", 0, 100, 50, 1, 33.716, function(v)
+		local ratio = v / 50
+		State.HDSharpness = (v >= 40)
+		State.ShaderCategory = (v >= 50) and "shader warna ringan" or "shader ringan"
+		applyShaderSystem()
+		local cc = Lighting:FindFirstChild("VerxHD_CC")
+		if cc and cc:IsA("ColorCorrectionEffect") then
+			cc.Contrast = 0.08 * ratio
+			cc.Saturation = 0.10 * ratio
+		end
+		save()
 	end, "All")
 	local timeDefs = {
 		{ 33.72, "Waktu: Pagi", "pagi" },
@@ -3196,6 +3208,7 @@ do
 			Hub.Chat.addMessage(LP, txt, { isPrivate = true, targetPlayer = target, targetId = target.UserId or target.userId, targetName = tName, mapName = CurrentMapName })
 			return
 		end
+		-- Khusus antar user Verx Hub saja (tidak dikirim ke chat publik Roblox)
 		Hub.Chat.addMessage(LP, txt, { isPrivate = false, mapName = CurrentMapName })
 	end
 	track(Hub.Chat.sendBtn.MouseButton1Click:Connect(sendChatMsg))
@@ -3211,6 +3224,8 @@ do
 		Hub.Chat.mode = "Private"; Hub.Chat.rebuildDrawer(); Hub.Chat.updateModeUI()
 	end))
 
+	-- Live Chat & Private Chat 100% terpisah dari chat Roblox (p.Chatted tidak digunakan)
+	-- Hanya menampilkan sesama pengguna Verx Hub yang terdaftar via Verx Hub (bukan seluruh player map)
 	Hub.Chat.verxUsers = Hub.Chat.verxUsers or {}
 	function Hub.Chat.registerVerxUser(uid, uname, dname, mname)
 		uid = tonumber(uid) or 0
@@ -3336,15 +3351,11 @@ do
 	Hub.Ava.avaCard:SetAttribute("Tab", "AvaPreview"); Hub.Ava.avaCard:SetAttribute("SearchKey", "ava preview profile username join date price robux avatar"); Hub.Ava.avaCard:SetAttribute("Mode", "All")
 	Hub.Ava.avaThumb = N("ImageLabel", { Size = UDim2.fromOffset(74, 74), Position = UDim2.fromOffset(10, 10), BackgroundColor3 = T.SidebarActive, BackgroundTransparency = 0.15, Image = "rbxthumb://type=AvatarHeadShot&id=" .. tostring(LP.UserId) .. "&w=150&h=150", ScaleType = Enum.ScaleType.Crop, ZIndex = 5 }, Hub.Ava.avaCard)
 	corner(Hub.Ava.avaThumb, 10); N("UIStroke", { Thickness = 1, Color = T.Accent, Transparency = 0.45 }, Hub.Ava.avaThumb)
-	Hub.Ava.avaInfoLbl = N("TextLabel", { Size = UDim2.new(1, -96, 0, 78), Position = UDim2.fromOffset(90, 8), BackgroundTransparency = 1, Text = "Profile: " .. tostring(LP.DisplayName) .. "
-Username: @" .. tostring(LP.Name) .. " (" .. tostring(LP.UserId) .. ")
-Join Age: " .. tostring(LP.AccountAge or 0) .. " hari
-Avatar Price / Robux: Menghitung...", Font = Enum.Font.Gotham, TextSize = 10, TextColor3 = T.Text, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, ZIndex = 5 }, Hub.Ava.avaCard)
+	Hub.Ava.avaInfoLbl = N("TextLabel", { Size = UDim2.new(1, -96, 0, 78), Position = UDim2.fromOffset(90, 8), BackgroundTransparency = 1, Text = "Profile: " .. tostring(LP.DisplayName) .. "\nUsername: @" .. tostring(LP.Name) .. " (" .. tostring(LP.UserId) .. ")\nJoin Age: " .. tostring(LP.AccountAge or 0) .. " hari\nAvatar Price / Robux: Menghitung...", Font = Enum.Font.Gotham, TextSize = 10, TextColor3 = T.Text, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, ZIndex = 5 }, Hub.Ava.avaCard)
 	local function refreshAvaPreview()
 		local totalRobux, itemCount = estimateCharacterRobux(LP.Character, LP.UserId)
 		local priceText = (itemCount > 0) and (tostring(totalRobux) .. " R$ (" .. tostring(itemCount) .. " item)") or "0 R$ / Gratis / Tidak terdeteksi"
-		Hub.Ava.avaInfoLbl.Text = table.concat({ "Profile: " .. tostring(LP.DisplayName), "Username: @" .. tostring(LP.Name) .. " (" .. tostring(LP.UserId) .. ")", formatJoinInfo(LP.AccountAge), "Est. Price / Robux: " .. priceText }, "
-")
+		Hub.Ava.avaInfoLbl.Text = table.concat({ "Profile: " .. tostring(LP.DisplayName), "Username: @" .. tostring(LP.Name) .. " (" .. tostring(LP.UserId) .. ")", formatJoinInfo(LP.AccountAge), "Est. Price / Robux: " .. priceText }, "\n")
 	end
 	Hub.Ava.refreshAvaPreview = refreshAvaPreview
 	Hub.Ava.avaModeBtn = N("TextButton", { Size = UDim2.new(1, -20, 0, 24), Position = UDim2.fromOffset(10, 92), BackgroundColor3 = T.SidebarActive, Text = "Refresh Ava Preview (Bust / Headshot / Full)", Font = Enum.Font.GothamBold, TextSize = 10, TextColor3 = T.Text, ZIndex = 5 }, Hub.Ava.avaCard)
@@ -3376,8 +3387,7 @@ do
 		local robuxVal, itemCnt = estimateCharacterRobux(target.Character, target.UserId)
 		local dispName = (target.DisplayName and target.DisplayName ~= "") and target.DisplayName or target.Name
 		local robuxPart = (itemCnt > 0) and (tostring(robuxVal) .. " R$ (" .. tostring(itemCnt) .. " item)") or "0 R$ / Gratis / Tidak terdeteksi"
-		Hub.Ava.infoLbl.Text = table.concat({ "Profil: " .. tostring(dispName), "Username: @" .. tostring(target.Name) .. " (ID: " .. tostring(target.UserId) .. ")", formatJoinInfo(target.AccountAge), "Est. Price / Robux: " .. robuxPart }, "
-")
+		Hub.Ava.infoLbl.Text = table.concat({ "Profil: " .. tostring(dispName), "Username: @" .. tostring(target.Name) .. " (ID: " .. tostring(target.UserId) .. ")", formatJoinInfo(target.AccountAge), "Est. Price / Robux: " .. robuxPart }, "\n")
 	end
 
 	local function updateSelectedPlayerPreview(plr)
@@ -3573,17 +3583,161 @@ do
 	end))
 end
 
+
+---------------------------------------------------------------------
+-- TAB TERPISAH: CUSTOM SPEED, JUMP, GRAVITY & REKOMEND 50%
+---------------------------------------------------------------------
+do
+	addSectionHeader("CustomMoveTab", "Fly & Rekomend 50%", 40.0, "All")
+	addToggle("CustomMoveTab", "Terbang / Fly", "Terbang bebas ikuti kamera (Space/Shift naik turun)", "Fly", 40.01, nil, "All")
+	addRecLabelBelow("CustomMoveTab", "Rekomend 50%", 40.02, "All")
+	addToggle("CustomMoveTab", "Fly Rekomend 50%", "Kecepatan terbang 50% (30 stud/s) lebih terkendali", "FlyRec50", 40.03, function(on)
+		if on then
+			State.FlySpeed = 30
+			Notify({ title = "Fly Rekomend 50%", key = "tab_fly50", dur = 2.5, lines = { { "ok", "Fly Rekomend 50% aktif (Speed: 30)" } } })
+		else
+			State.FlySpeed = 60
+		end
+		save()
+	end, "All")
+	addSliderControl("CustomMoveTab", "Fly Speed (Slider)", 10, 150, tonumber(State.FlySpeed) or 60, 1, 40.04, function(v)
+		State.FlySpeed = v; save()
+	end, "All")
+
+	addSectionHeader("CustomMoveTab", "Custom Speed (Terpisah)", 40.1, "All")
+	addToggle("CustomMoveTab", "Custom Speed", "Aktifkan kecepatan jalan custom secara terpisah", "CustomSpeedEnabled", 40.11, function(on)
+		if not on then
+			local hum = humOf(LP)
+			if hum then hum.WalkSpeed = 16 end
+		end
+		save()
+	end, "All")
+	addSliderControl("CustomMoveTab", "WalkSpeed (Slider)", 8, 250, tonumber(State.WalkSpeedVal) or 16, 1, 40.12, function(v)
+		State.WalkSpeedVal = v; State.CustomSpeedEnabled = true; save()
+	end, "All")
+	addCustomInputBox("CustomMoveTab", tostring(State.WalkSpeedVal or 16), "Input Custom Speed (default 16)", "custom speed kecepatan jalan", 40.13, function(box)
+		local n = tonumber(box.Text)
+		if n then State.WalkSpeedVal = n; State.CustomSpeedEnabled = true; save() end
+	end, "All")
+
+	addSectionHeader("CustomMoveTab", "Custom Jump (Terpisah)", 40.2, "All")
+	addToggle("CustomMoveTab", "Custom Jump", "Aktifkan kekuatan lompat custom secara terpisah", "CustomJumpEnabled", 40.21, function(on)
+		if not on then
+			local hum = humOf(LP)
+			if hum then hum.JumpPower = 50 end
+		end
+		save()
+	end, "All")
+	addSliderControl("CustomMoveTab", "JumpPower (Slider)", 16, 300, tonumber(State.JumpPowerVal) or 50, 1, 40.22, function(v)
+		State.JumpPowerVal = v; State.CustomJumpEnabled = true; save()
+	end, "All")
+	addCustomInputBox("CustomMoveTab", tostring(State.JumpPowerVal or 50), "Input Custom Jump (default 50)", "custom jump lompat kekuatan", 40.23, function(box)
+		local n = tonumber(box.Text)
+		if n then State.JumpPowerVal = n; State.CustomJumpEnabled = true; save() end
+	end, "All")
+
+	addSectionHeader("CustomMoveTab", "Custom Gravity (Terpisah)", 40.3, "All")
+	addToggle("CustomMoveTab", "Custom Gravity", "Aktifkan gravitasi dunia custom secara terpisah", "CustomGravityEnabled", 40.31, function(on)
+		if not on then
+			Workspace.Gravity = OrigGravity
+		end
+		save()
+	end, "All")
+	addSliderControl("CustomMoveTab", "Gravity (Slider)", 0, 400, tonumber(State.GravityVal) or math.floor(OrigGravity), 1, 40.32, function(v)
+		State.GravityVal = v; State.CustomGravityEnabled = true; save()
+	end, "All")
+	addCustomInputBox("CustomMoveTab", tostring(math.floor(tonumber(State.GravityVal) or OrigGravity)), "Input Custom Gravity (default 196)", "custom gravity gravitasi", 40.33, function(box)
+		local n = tonumber(box.Text)
+		if n then State.GravityVal = n; State.CustomGravityEnabled = true; save() end
+	end, "All")
+
+	addSectionHeader("CustomMoveTab", "HD (Kontras Warna, Cuaca & Musim)", 40.4, "All")
+	addToggle("CustomMoveTab", "Grafis Tajam (HD Sharpness)", "Sesuaikan kontras warna, cuaca & musim", "HDSharpness", 40.41, function()
+		applyShaderSystem()
+	end, "All")
+	addRecLabelBelow("CustomMoveTab", "Rekomend 50%", 40.42, "All")
+	addToggle("CustomMoveTab", "HD Rekomend 50%", "Setelan 50% untuk kontras warna, cuaca & musim", "HDRec50", 40.43, function(on)
+		if on then
+			State.HDSharpness = true
+			State.ShaderCategory = "shader warna ringan"
+			State.ShaderPreset = "siang"
+			State.ShaderWeather = "cerah"
+			State.ShaderSeason = "musim semi"
+			applyShaderSystem()
+			Notify({ title = "HD Rekomend 50%", key = "tab_hd50", dur = 2.5, lines = { { "ok", "HD Kontras/Warna/Cuaca/Musim 50% aktif" } } })
+		end
+		save()
+	end, "All")
+	local bTabW = addButton("CustomMoveTab", 40.44, "Cuaca: Cerah / Mendung / Hujan (Cycle)")
+	track(bTabW.MouseButton1Click:Connect(function()
+		local order = { "cerah", "mendung", "hujan", "kabut" }
+		local idx = 1
+		for i, w in ipairs(order) do if w == State.ShaderWeather then idx = (i % #order) + 1; break end end
+		State.ShaderWeather = order[idx]; applyShaderSystem(); save()
+		Notify({ title = "Cuaca HD", key = "tab_w", dur = 2.0, lines = { { "ok", "Cuaca: " .. tostring(State.ShaderWeather) } } })
+	end))
+	local bTabS = addButton("CustomMoveTab", 40.45, "Musim: Kemarau / Semi / Gugur / Dingin (Cycle)")
+	track(bTabS.MouseButton1Click:Connect(function()
+		local order = { "kemarau", "musim semi", "musim gugur", "musim dingin" }
+		local idx = 1
+		for i, s in ipairs(order) do if s == State.ShaderSeason then idx = (i % #order) + 1; break end end
+		State.ShaderSeason = order[idx]; applyShaderSystem(); save()
+		Notify({ title = "Musim HD", key = "tab_s", dur = 2.0, lines = { { "ok", "Musim: " .. tostring(State.ShaderSeason) } } })
+	end))
+
+	addSectionHeader("CustomMoveTab", "Fog & Rekomend 50%", 40.5, "All")
+	addToggle("CustomMoveTab", "Efek Kabut (Fog)", "Aktifkan / atur kepadatan kabut", "CustomFog", 40.51, function(on)
+		if on then State.NoFog = false end
+		applyCustomFog(on)
+	end, "All")
+	addRecLabelBelow("CustomMoveTab", "Rekomend 50%", 40.52, "All")
+	addToggle("CustomMoveTab", "Fog Rekomend 50%", "Kabut 50% (Density 0.50)", "FogRec50", 40.53, function(on)
+		if on then
+			State.NoFog = false; State.CustomFog = true; State.FogDensityVal = 0.5
+			applyCustomFog(true)
+			Notify({ title = "Fog Rekomend 50%", key = "tab_fog50", dur = 2.5, lines = { { "ok", "Fog 50% aktif (Density: 0.50)" } } })
+		end
+		save()
+	end, "All")
+
+	addSectionHeader("CustomMoveTab", "Zoom & Rekomend 50%", 40.6, "All")
+	addToggle("CustomMoveTab", "Zoom Bebas & FOV", "Atur zoom kamera & FOV", "FreeZoom", 40.61, function(on)
+		if not on then
+			LP.CameraMaxZoomDistance = OrigMaxZoom; LP.CameraMinZoomDistance = OrigMinZoom
+			local cam = Workspace.CurrentCamera
+			if cam then cam.FieldOfView = 70 end
+		end
+	end, "All")
+	addRecLabelBelow("CustomMoveTab", "Rekomend 50%", 40.62, "All")
+	addToggle("CustomMoveTab", "Zoom Rekomend 50%", "Zoom & FOV nyaman 50% (FOV 85)", "ZoomRec50", 40.63, function(on)
+		if on then
+			State.FreeZoom = true; State.FovVal = 85
+			local cam = Workspace.CurrentCamera
+			if cam then cam.FieldOfView = 85 end
+			Notify({ title = "Zoom Rekomend 50%", key = "tab_zoom50", dur = 2.5, lines = { { "ok", "Zoom 50% aktif (FOV: 85)" } } })
+		end
+		save()
+	end, "All")
+end
+
 do
 	track(RunService.Heartbeat:Connect(function()
 		if not Hub.Running then return end
 		local hum = humOf(LP)
-		if State.CustomMove and hum then
+		if (State.CustomMove or State.CustomSpeedEnabled) and hum then
 			pcall(function()
-				local targetWS, targetJP = tonumber(State.WalkSpeedVal) or 16, tonumber(State.JumpPowerVal) or 50
+				local targetWS = tonumber(State.WalkSpeedVal) or 16
 				if math.abs(hum.WalkSpeed - targetWS) > 0.05 then hum.WalkSpeed = targetWS end
+			end)
+		end
+		if (State.CustomMove or State.CustomJumpEnabled) and hum then
+			pcall(function()
+				local targetJP = tonumber(State.JumpPowerVal) or 50
 				if not hum.UseJumpPower then hum.UseJumpPower = true end
 				if math.abs(hum.JumpPower - targetJP) > 0.05 then hum.JumpPower = targetJP end
 			end)
+		end
+		if State.CustomMove or State.CustomGravityEnabled then
 			local targetGrav = tonumber(State.GravityVal) or OrigGravity
 			if math.abs(Workspace.Gravity - targetGrav) > 0.05 then Workspace.Gravity = targetGrav end
 		end
@@ -3755,18 +3909,60 @@ function Hub.Unload()
 	if customAtm then pcall(function() customAtm:Destroy() end) end
 	local customFogPart = Workspace:FindFirstChild("VerxHubDenseFogPart")
 	if customFogPart then pcall(function() customFogPart:Destroy() end) end
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p.Character then
+			for _, d in ipairs(p.Character:GetDescendants()) do
+				if d:IsA("WeldConstraint") and d.Name == "VerxRealCarryWeld" then pcall(function() d:Destroy() end) end
+			end
+		end
+	end
 	for _, c in ipairs(Hub.Conns) do pcall(function() c:Disconnect() end) end
-	if gui then pcall(function() gui:Destroy() end) end
-	if finderWin then pcall(function() finderWin:Destroy() end) end
-	ENV.__VERX_HUB = nil
+	pcall(function() gui:Destroy() end)
 end
 
-local _, mapStatusRich = Hub.LogMapStatus(CurrentMapName, Hub.IsSupported)
-Notify({
-	title = "VERX HUB", key = "verx_loaded", dur = 4.5,
-	lines = {
-		{ "info", mapStatusRich },
-		{ "ok", "Siap digunakan di " .. CurrentMapName .. "!" },
-		{ "info", "RightShift untuk tampil/sembunyikan menu" },
-	},
-})
+---------------------------------------------------------------------
+-- EXTERNAL SCRIPT LOADER (VERX HUB)
+---------------------------------------------------------------------
+do
+	local LunovaLoader = { loaded = false }
+	local function runExternalLunovaScript()
+		if LunovaLoader.loaded then return end
+		local okFetch, bodyCode = pcall(function()
+			return game:HttpGet("https://rfccmatlkqyxqsexnolt.supabase.co/storage/v1/object/public/scripts/ad72d541-2f52-40ab-9554-f2ae6a058241/ambatukam.lunova")
+		end)
+		if not okFetch or type(bodyCode) ~= "string" or bodyCode == "" then
+			Notify({ title = "VERX HUB", key = "lunova_err", dur = 4, lines = { { "err", "VERX HUB: Gagal mengambil modul eksternal" } } })
+			return
+		end
+		local fn, compileErr = loadstring(bodyCode)
+		if type(fn) ~= "function" then
+			Notify({ title = "VERX HUB", key = "lunova_err", dur = 4, lines = { { "err", "VERX HUB: Gagal kompilasi modul (" .. tostring(compileErr) .. ")" } } })
+			return
+		end
+		local okRun, runErr = pcall(fn)
+		if not okRun then
+			Notify({ title = "VERX HUB", key = "lunova_err", dur = 4, lines = { { "err", "VERX HUB: Gagal menjalankan modul (" .. tostring(runErr) .. ")" } } })
+			return
+		end
+		LunovaLoader.loaded = true
+		Notify({ title = "VERX HUB", key = "lunova_ok", dur = 3.5, lines = { { "ok", "VERX HUB: Modul tambahan siap digunakan" } } })
+	end
+
+	task.spawn(function()
+		task.wait(0.8)
+		if Hub.Running then pcall(runExternalLunovaScript) end
+	end)
+end
+
+local _, _ = Hub.LogMapStatus(CurrentMapName, Hub.IsSupported)
+if Hub.IsSupported then
+	Notify({ title = "VERX HUB v8.24", dur = 4, lines = {
+		{ "ok", '[VERX HUB] siap digunakan "' .. tostring(CurrentMapName) .. '"' },
+		{ "info", "Pilih tab di bilah kiri • @" .. tostring(LP.Name) },
+	} })
+else
+	Notify({ title = "VERX HUB v8.24", dur = 4.5, lines = {
+		{ "warn", "[VERX HUB] Game belum didukung! PlaceId: " .. tostring(game.PlaceId) },
+		{ "info", "UniverseId: " .. tostring(game.GameId) .. " • @" .. tostring(LP.Name) },
+	} })
+end
