@@ -68,7 +68,7 @@ local State = {
 	AutoHide = false, AutoDetect = false, AutoKill = false, AutoShrink = false,
 	KillHealer = false, HideScav = false, AutoCoin = false, AutoThrow = false, MurderESP = false,
 	AutoKillMurder = false, AutoGrabGun = false, AutoSheriffShoot = false, AutoDodgeKnife = false,
-	LiveChat = false, AntiAFK = false, LoopSound = true,
+	LiveChat = false, AntiAFK = false, AntiReconnect = true, LoopSound = true,
 	FpsShoot = false,
 	AutoCutTree = false, BiomeFilter = "All", AutoStealFruit = false, AutoTPRespawn = true,
 	AutoTraining = false, AutoUpgradeTraining = false, AutoUpgradeAxe = false, AutoBuyRide = false,
@@ -2112,9 +2112,21 @@ local function collectMountNodes()
 	return checkpoints, summits
 end
 
+local function preloadAreaAround(pos)
+	if not pos or typeof(pos) ~= "Vector3" then return end
+	if LP and type(LP.RequestStreamAroundAsync) == "function" then
+		pcall(function()
+			LP:RequestStreamAroundAsync(pos, 2)
+		end)
+	end
+end
+
 local function moveSafelyToTarget(node)
 	if not node or not node.cf then return end
 	local safeCF = node.cf + Vector3.new(0, 3.5, 0)
+	if State.AntiReconnect then
+		preloadAreaAround(node.pos or safeCF.Position)
+	end
 	if LP.Character then
 		pcall(function()
 			local r = rootOf(LP)
@@ -2159,6 +2171,10 @@ local function makeNodeSignature(node)
 end
 
 local function startAutoCheckpointSequence()
+	if not State.AntiReconnect then
+		State.AntiReconnect = true
+		save()
+	end
 	MountRunner.token += 1
 	local myToken = MountRunner.token
 	if MountRunner.active then return end
@@ -3164,6 +3180,7 @@ do
 	addToggle("Sistem", "Auto Main Lagi", "Otomatis main lagi / spawn saat mati", "AutoReplay", 31.5, nil, "All")
 	addToggle("Sistem", "Live Chat", "Tampilkan notifikasi pesan chat pemain", "LiveChat", 31.7, nil, "All")
 	addToggle("Sistem", "Anti AFK", "Cegah kick karena idle", "AntiAFK", 32)
+	addToggle("Sistem", "Anti Reconnect / Anti Pause", "Preload area & hindari popup Gameplay Paused saat teleport jauh", "AntiReconnect", 32.1)
 	Hub.btnSysRespawn = addButton("Sistem", 32.2, "Respawn Karakter Sekarang")
 	track(Hub.btnSysRespawn.MouseButton1Click:Connect(Hub.respawnVerxUser))
 end
@@ -3930,6 +3947,7 @@ end
 
 do
 	addSectionHeader("AutoSummitTab", "Kontrol Kecepatan Auto Summit", 41.0, "All")
+	addToggle("AutoSummitTab", "Anti Reconnect / Anti Pause", "Otomatis aktif saat Auto Summit menyala", "AntiReconnect", 41.005, nil, "All")
 	addToggle("AutoSummitTab", "Auto Checkpoint + Summit", "Maju berurutan tanpa mundur ke CP sebelumnya", "AutoCheckpoint", 41.01, function(on)
 		if on then
 			startAutoCheckpointSequence()
@@ -4143,6 +4161,57 @@ end
 applyLanguageToUI(win)
 refreshView()
 if State.AutoCheckpoint then task.defer(startAutoCheckpointSequence) end
+
+
+---------------------------------------------------------------------
+-- ANTI RECONNECT & ANTI GAMEPLAY PAUSED (OTOMATIS SAAT AUTO SUMMIT)
+---------------------------------------------------------------------
+do
+	task.spawn(function()
+		local CoreGui = game:GetService("CoreGui")
+		while Hub.Running do
+			task.wait(0.8)
+			if State.AntiReconnect or State.AutoCheckpoint then
+				-- 1. Coba sembunyikan overlay Gameplay Paused jika muncul
+				pcall(function()
+					local rpg = CoreGui:FindFirstChild("RobloxPromptGui")
+					if rpg then
+						local po = rpg:FindFirstChild("promptOverlay")
+						if po then
+							for _, child in ipairs(po:GetChildren()) do
+								if child.Name == "ErrorPrompt" or child.Name == "PausePrompt" then
+									-- Cek apakah ini disconnect error
+									local isDisconnect = false
+									for _, d in ipairs(child:GetDescendants()) do
+										if d:IsA("TextLabel") then
+											local lt = lower(d.Text)
+											if lt:find("disconnect", 1, true) or lt:find("reconnect", 1, true) or lt:find("lost connection", 1, true) or lt:find("terputus", 1, true) then
+												isDisconnect = true
+												break
+											end
+										end
+									end
+									if isDisconnect then
+										pcall(function()
+											TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LP)
+										end)
+									else
+										child.Visible = false
+									end
+								end
+							end
+						end
+					end
+				end)
+				-- 2. Hapus GameplayPaused UI di PlayerGui jika ada
+				pcall(function()
+					local gp = PG and PG:FindFirstChild("GameplayPaused")
+					if gp and gp:IsA("ScreenGui") then gp.Enabled = false end
+				end)
+			end
+		end
+	end)
+end
 
 function Hub.Unload()
 	Hub.Running = false; Hub.stopFly()
