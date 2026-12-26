@@ -1939,7 +1939,7 @@ end)
 ---------------------------------------------------------------------
 local MountRunner = { active = false, token = 0 }
 
-local CP_FOLDER_KEYWORDS = { "checkpoint", "checkpoints", "cp", "stages", "stage", "level", "levels", "obbys", "obby", "mount", "summit" }
+local CP_FOLDER_KEYWORDS = { "checkpoint", "checkpoints", "cp", "stages", "stage", "level", "levels", "obbys", "obby", "mount", "summit", "track", "course" }
 
 local function extractPartPosAndCFrame(obj)
 	if not obj or not obj.Parent then return nil, nil end
@@ -1957,9 +1957,22 @@ local function extractPartPosAndCFrame(obj)
 	return nil, nil
 end
 
-local function parseOrderNumber(nameStr)
-	local num = tostring(nameStr or ""):match("(%d+)")
-	return tonumber(num) or 999999
+local function extractOrderNumber(nameStr, ancNameStr)
+	local s = tostring(nameStr or "")
+	-- Prioritaskan angka setelah kata checkpoint / cp / stage / level / lv / pos / flag
+	local tagged = lower(s):match("(?:checkpoint|checkpoints|cp|stage|stages|level|levels|lv|pos|flag|beacon)[%s_%-:]*0*(%d+)")
+	if tagged then return tonumber(tagged) end
+	-- Jika nama part cuma angka (misal "1", "02", "18")
+	local pureNum = s:match("^%s*0*(%d+)%s*$")
+	if pureNum then return tonumber(pureNum) end
+	-- Jika nama parent/folder punya angka
+	if ancNameStr and tostring(ancNameStr) ~= "" then
+		local ancNum = lower(tostring(ancNameStr)):match("(?:checkpoint|checkpoints|cp|stage|stages|level|levels|lv)[%s_%-:]*0*(%d+)")
+		if ancNum then return tonumber(ancNum) end
+	end
+	-- Fallback angka pertama jika memang bukan part generik tidak bernomor
+	local anyNum = s:match("0*(%d+)")
+	return tonumber(anyNum) or 999999
 end
 
 local function isSummitCandidate(fullName)
@@ -1970,38 +1983,74 @@ local function isSummitCandidate(fullName)
 	return false
 end
 
-local function isCheckpointCandidate(obj, fullName, underCpFolder)
+local function isCheckpointCandidate(obj, nameOnly, fullName, underCpFolder)
 	local n = lower(fullName)
+	local nOnly = lower(nameOnly)
 	if isSummitCandidate(fullName) then return false end
 	if obj:IsA("SpawnLocation") then return true end
-	if underCpFolder and tostring(obj.Name or ""):match("%d+") then
-		return true
+	-- Jika berada di bawah folder/model checkpoint/stage, ambil item yang punya angka atau penanda cp/stage
+	if underCpFolder then
+		if tostring(nameOnly or ""):match("%d+") then
+			return true
+		end
+		for _, w in ipairs({ "checkpoint", "cp", "stage", "level", "pos", "check", "flag", "beacon", "way", "point", "camp" }) do
+			if nOnly:find(w, 1, true) then return true end
+		end
+		return false
 	end
-	for _, w in ipairs({ "checkpoint", "cp", "stage", "level", "pos", "check", "flag", "beacon", "way", "point", "camp", "basecamp" }) do
+	-- Di luar folder checkpoint khusus: hanya ambil yang eksplisit bernama checkpoint/cp/stage/level/flag/beacon
+	for _, w in ipairs({ "checkpoint", "cp", "stage", "level", "check", "flag", "beacon" }) do
 		if n:find(w, 1, true) then return true end
 	end
 	return false
 end
 
-local function findCheckpointContainer()
+local function findCheckpointContainers()
+	local containers = {}
+	local seen = {}
+	local function addContainer(obj)
+		if obj and not seen[obj] then
+			seen[obj] = true
+			table.insert(containers, obj)
+		end
+	end
+
 	for _, child in ipairs(Workspace:GetChildren()) do
 		if child:IsA("Folder") or child:IsA("Model") then
 			local lname = lower(child.Name)
 			for _, kw in ipairs(CP_FOLDER_KEYWORDS) do
 				if lname == kw or lname:find(kw, 1, true) then
-					return child
+					addContainer(child)
+					break
 				end
 			end
 		end
 	end
-	return nil
+
+	-- Cek juga kontainer map/level yang membungkus folder/part checkpoint
+	for _, child in ipairs(Workspace:GetChildren()) do
+		if (child:IsA("Folder") or child:IsA("Model")) and not seen[child] then
+			for _, desc in ipairs(child:GetDescendants()) do
+				local dname = lower(desc.Name)
+				for _, kw in ipairs({ "checkpoint", "checkpoints", "cp", "stage", "stages", "level", "levels", "summit" }) do
+					if dname:find(kw, 1, true) then
+						addContainer(child)
+						break
+					end
+				end
+				if seen[child] then break end
+			end
+		end
+	end
+
+	return containers
 end
 
 local function collectMountNodes()
 	local checkpoints, summits, seenPositions, seenOrders = {}, {}, {}, {}
-	local cpContainer = findCheckpointContainer()
+	local cpContainers = findCheckpointContainers()
 
-	local function pushUnique(bucket, obj, fullName, pos, cf, idxNum, isCpBucket)
+	local function pushUnique(bucket, obj, displayName, pos, cf, idxNum, isCpBucket)
 		if typeof(pos) ~= "Vector3" or typeof(cf) ~= "CFrame" then return end
 		if pos.Magnitude < 1 or pos.Magnitude > 50000 then return end
 		for _, prev in ipairs(seenPositions) do
@@ -2012,26 +2061,39 @@ local function collectMountNodes()
 			seenOrders[idxNum] = true
 		end
 		table.insert(seenPositions, pos)
-		table.insert(bucket, { obj = obj, name = fullName, pos = pos, cf = cf, order = idxNum })
+		table.insert(bucket, { obj = obj, name = displayName, pos = pos, cf = cf, order = idxNum })
 	end
 
-	local scanRoots = cpContainer and { cpContainer, Workspace } or { Workspace }
+	local scanRoots = (#cpContainers > 0) and cpContainers or { Workspace }
+	local underExplicitCpFolder = (#cpContainers > 0)
+
 	for _, rootObj in ipairs(scanRoots) do
-		local isPrimaryRoot = (rootObj == cpContainer)
 		for _, d in ipairs(rootObj:GetDescendants()) do
 			if not inPlayerChar(d) and not inCharacter(d) and not (gui and d:IsDescendantOf(gui)) then
-				if d:IsA("BasePart") or d:IsA("SpawnLocation") or d:IsA("Attachment") or (isPrimaryRoot and d:IsA("Model")) then
-					local fullName = tostring(d.Name or "")
+				if d:IsA("BasePart") or d:IsA("SpawnLocation") or d:IsA("Attachment") or d:IsA("Model") then
+					local rawName = tostring(d.Name or "")
 					local anc = d.Parent
-					if anc and anc ~= Workspace and anc ~= Workspace:FindFirstChild("Terrain") then
-						fullName = tostring(anc.Name) .. "/" .. fullName
+					local ancName = (anc and anc ~= Workspace and anc ~= Workspace:FindFirstChild("Terrain")) and tostring(anc.Name) or ""
+					local fullName = (ancName ~= "") and (ancName .. "/" .. rawName) or rawName
+					local labelName = (rawName ~= "" and lower(rawName) ~= "part" and lower(rawName) ~= "model") and rawName
+						or ((ancName ~= "") and (ancName .. " (" .. rawName .. ")") or rawName)
+
+					local isDirectCpFolder = false
+					if ancName ~= "" then
+						for _, kw in ipairs(CP_FOLDER_KEYWORDS) do
+							if lower(ancName):find(kw, 1, true) then
+								isDirectCpFolder = true
+								break
+							end
+						end
 					end
+
 					if isSummitCandidate(fullName) then
 						local pos, cf = extractPartPosAndCFrame(d)
-						pushUnique(summits, d, tostring(d.Name), pos, cf, parseOrderNumber(fullName), false)
-					elseif isCheckpointCandidate(d, fullName, isPrimaryRoot) then
+						pushUnique(summits, d, labelName, pos, cf, extractOrderNumber(rawName, ancName), false)
+					elseif isCheckpointCandidate(d, rawName, fullName, underExplicitCpFolder or isDirectCpFolder) then
 						local pos, cf = extractPartPosAndCFrame(d)
-						pushUnique(checkpoints, d, tostring(d.Name), pos, cf, parseOrderNumber(fullName), true)
+						pushUnique(checkpoints, d, labelName, pos, cf, extractOrderNumber(rawName, ancName), true)
 					end
 				end
 			end
@@ -2126,7 +2188,7 @@ local function startAutoCheckpointSequence()
 					dur = 3.2,
 					lines = {
 						{ "info", "Scan otomatis map: " .. rangeTxt .. " & " .. tostring(totalSummit) .. " Summit" },
-						{ "ok", "Menyesuaikan CP yang tersedia di map saat ini" },
+						{ "ok", "Menyesuaikan jumlah & urutan CP di map saat ini" },
 					},
 				})
 			end
@@ -2165,11 +2227,12 @@ local function startAutoCheckpointSequence()
 
 				local delaySec = getSummitDelaySeconds()
 				local displayCpNum = (cpOrder < 999999) and cpOrder or stepIndex
-				local statusStr = "CP " .. tostring(displayCpNum) .. " / " .. tostring(maxCpNum) .. " (" .. tostring(cp.name) .. ") | Jeda: " .. tostring(delaySec) .. "s"
+				local totalDisplayCp = math.max(totalCp, maxCpNum)
+				local statusStr = "CP " .. tostring(displayCpNum) .. " / " .. tostring(totalDisplayCp) .. " (" .. tostring(cp.name) .. ") | Jeda: " .. tostring(delaySec) .. "s"
 				setStatus(statusStr)
 
 				Notify({
-					title = "Checkpoint " .. tostring(displayCpNum) .. " / " .. tostring(maxCpNum),
+					title = "Checkpoint " .. tostring(displayCpNum) .. " / " .. tostring(totalDisplayCp),
 					key = "verx_cp_step",
 					dur = 2.6,
 					lines = {
