@@ -115,6 +115,7 @@ local State = {
 	SelectedPlayerName = "",
 	TeleportOffsetStuds = 5,
 	FlySpeed = 60,
+	AutoSummitSpeedVal = 2.5,
 	UnlimitedTp = false,
 	CustomCoordStr = "",
 	TeleportPlayerToMe = false,
@@ -1416,6 +1417,7 @@ local function refreshView()
 	elseif activeTab == "AvaPreview" then sectionName = "Ava Preview"
 	elseif activeTab == "LiveChat" then sectionName = "Live Chat"
 	elseif activeTab == "CustomMoveTab" then sectionName = "Custom Speed / Jump / Gravity & Rec 50%"
+	elseif activeTab == "AutoSummitTab" then sectionName = "Kecepatan Auto Summit & Checkpoint"
 	end
 	pageTitleLbl.Text = "VERX HUB"
 	if pageSubLbl then pageSubLbl.Text = sectionName .. "  |  Verx Hub" end
@@ -1430,6 +1432,7 @@ local function refreshView()
 			or activeTab == "LiveChat" and "LiveChat"
 			or activeTab == "Gerak" and "Mount"
 			or activeTab == "CustomMoveTab" and "MagicWand"
+			or activeTab == "AutoSummitTab" and "Mount"
 			or "Overview"
 		modeBadgeIcon = addTabIcon(topBar, badgeKind, T.Accent)
 		modeBadgeIcon.Position = UDim2.new(0, 10, 0.5, -8)
@@ -1481,6 +1484,7 @@ createTabButton("Sistem", "Sistem & Audio", 7, "Sistem")
 createTabButton("LiveChat", "Live Chat", 8, "LiveChat")
 createTabButton("AvaPreview", "Ava Preview", 9, "Overview")
 createTabButton("CustomMoveTab", "Custom & Rec", 10, "MagicWand")
+createTabButton("AutoSummitTab", "Auto Summit", 11, "Mount")
 
 track(searchBox:GetPropertyChangedSignal("Text"):Connect(refreshView))
 
@@ -2046,38 +2050,126 @@ local function moveSafelyToTarget(node)
 	end
 end
 
+local function getSummitDelaySeconds()
+	local v = tonumber(State.AutoSummitSpeedVal)
+	if not v then return 2.5 end
+	return math.clamp(v, 0.2, 10)
+end
+
+local function makeNodeSignature(node)
+	if not node then return "" end
+	local p = node.pos
+	local px = p and math.floor((p.X * 10) + 0.5) or 0
+	local py = p and math.floor((p.Y * 10) + 0.5) or 0
+	local pz = p and math.floor((p.Z * 10) + 0.5) or 0
+	return tostring(node.name or "") .. "|" .. tostring(tonumber(node.order) or 0) .. "|" .. tostring(px) .. "_" .. tostring(py) .. "_" .. tostring(pz)
+end
+
 local function startAutoCheckpointSequence()
 	MountRunner.token += 1
 	local myToken = MountRunner.token
 	if MountRunner.active then return end
 	MountRunner.active = true
 	task.spawn(function()
+		local highestOrderReached = 0
+		local visitedSignatures = {}
+		local lastScannedCount = -1
+		local lastScannedSummitCount = -1
+
 		while Hub.Running and State.AutoCheckpoint and MountRunner.token == myToken do
 			if not alive(LP) then task.wait(0.8); continue end
+
 			local checkpoints, summits = collectMountNodes()
-			if #checkpoints == 0 and #summits == 0 then
+			local totalCp = #checkpoints
+			local totalSummit = #summits
+
+			if totalCp ~= lastScannedCount or totalSummit ~= lastScannedSummitCount then
+				lastScannedCount = totalCp
+				lastScannedSummitCount = totalSummit
+				setStatus("Scan CP: " .. tostring(totalCp) .. " CP terdeteksi | " .. tostring(totalSummit) .. " Summit")
+				Notify({
+					title = "Auto Scan Checkpoint",
+					key = "verx_cp_scan",
+					dur = 3.2,
+					lines = {
+						{ "info", "Terdeteksi " .. tostring(totalCp) .. " Checkpoint & " .. tostring(totalSummit) .. " Summit di map" },
+						{ "ok", "Mulai bergerak berurutan tanpa kembali ke CP sebelumnya" },
+					},
+				})
+			end
+
+			if totalCp == 0 and totalSummit == 0 then
 				setStatus("Auto Checkpoint: part checkpoint tidak ditemukan")
 				task.wait(3); continue
 			end
+
 			for idx, cp in ipairs(checkpoints) do
 				if not Hub.Running or not State.AutoCheckpoint or MountRunner.token ~= myToken then break end
+
+				local cpOrder = tonumber(cp.order) or idx
+				local sig = makeNodeSignature(cp)
+
+				-- Cegah kembali ke CP yang sudah dilewati atau memiliki urutan lebih kecil dari progres tertinggi
+				if visitedSignatures[sig] or (cpOrder < highestOrderReached) then
+					continue
+				end
+
+				visitedSignatures[sig] = true
+				if cpOrder > highestOrderReached then
+					highestOrderReached = cpOrder
+				end
+
 				local curPos, curCF = extractPartPosAndCFrame(cp.obj)
 				if curPos and curCF then cp.pos, cp.cf = curPos, curCF end
+
 				moveSafelyToTarget(cp)
-				setStatus("CP " .. tostring(idx) .. "/" .. tostring(#checkpoints) .. " (" .. cp.name .. ")")
+				local delaySec = getSummitDelaySeconds()
+				local statusStr = "CP " .. tostring(idx) .. "/" .. tostring(totalCp) .. " (" .. tostring(cp.name) .. ") | Delay: " .. tostring(delaySec) .. "s"
+				setStatus(statusStr)
+
+				Notify({
+					title = "Checkpoint " .. tostring(idx) .. "/" .. tostring(totalCp),
+					key = "verx_cp_step",
+					dur = 2.6,
+					lines = {
+						{ "ok", "Menuju & melewati: " .. tostring(cp.name) },
+						{ "info", "Progres berlanjut maju • Jeda: " .. tostring(delaySec) .. "s" },
+					},
+				})
+
 				local elapsed = 0
-				while elapsed < 2.5 and Hub.Running and State.AutoCheckpoint and MountRunner.token == myToken do
-					task.wait(0.5); elapsed += 0.5
+				while elapsed < delaySec and Hub.Running and State.AutoCheckpoint and MountRunner.token == myToken do
+					local step = math.min(0.25, math.max(0.05, delaySec - elapsed))
+					task.wait(step)
+					elapsed += step
 				end
 			end
+
 			if Hub.Running and State.AutoCheckpoint and MountRunner.token == myToken then
 				local targetSummit = summits[1]
 				if targetSummit then
+					local sPos, sCF = extractPartPosAndCFrame(targetSummit.obj)
+					if sPos and sCF then targetSummit.pos, targetSummit.cf = sPos, sCF end
 					moveSafelyToTarget(targetSummit)
 					setStatus("Summit tercapai: " .. tostring(targetSummit.name))
+					Notify({
+						title = "Summit Tercapai",
+						key = "verx_summit_done",
+						dur = 4,
+						lines = {
+							{ "ok", "Berhasil menuju puncak/summit: " .. tostring(targetSummit.name) },
+							{ "info", "Semua " .. tostring(totalCp) .. " checkpoint telah dilalui berurutan" },
+						},
+					})
 				end
+				-- Reset riwayat untuk siklus baru berikutnya setelah puncak tercapai
+				highestOrderReached = 0
+				table.clear(visitedSignatures)
+				lastScannedCount = -1
+				lastScannedSummitCount = -1
 			end
-			task.wait(2)
+
+			task.wait(math.min(2, getSummitDelaySeconds()))
 		end
 		MountRunner.active = false
 	end)
@@ -3732,6 +3824,40 @@ do
 		end
 		save()
 	end, "All")
+end
+
+do
+	addSectionHeader("AutoSummitTab", "Kontrol Kecepatan Auto Summit", 41.0, "All")
+	addToggle("AutoSummitTab", "Auto Checkpoint + Summit", "Maju berurutan tanpa mundur ke CP sebelumnya", "AutoCheckpoint", 41.01, function(on)
+		if on then
+			startAutoCheckpointSequence()
+		else
+			MountRunner.token += 1
+			setStatus("")
+		end
+	end, "All")
+	addSliderControl("AutoSummitTab", "Jeda / Kecepatan Auto Summit (Detik)", 0.2, 10, tonumber(State.AutoSummitSpeedVal) or 2.5, 0.1, 41.02, function(v)
+		State.AutoSummitSpeedVal = v
+		save()
+	end, "All")
+	addCustomInputBox("AutoSummitTab", tostring(State.AutoSummitSpeedVal or 2.5), "Jeda antar CP / Summit (detik, misal 0.5 - 5)", "auto summit speed kecepatan jeda checkpoint", 41.03, function(box)
+		local n = tonumber(box.Text)
+		if n then
+			State.AutoSummitSpeedVal = math.clamp(n, 0.2, 10)
+			box.Text = tostring(State.AutoSummitSpeedVal)
+			save()
+		end
+	end, "All")
+	local btnFastSummit = addButton("AutoSummitTab", 41.04, "Kecepatan Cepat (0.5s)", "All")
+	track(btnFastSummit.MouseButton1Click:Connect(function()
+		State.AutoSummitSpeedVal = 0.5; save()
+		Notify({ title = "Auto Summit", key = "summit_spd", dur = 2, lines = { { "ok", "Jeda Auto Summit diset ke 0.5s (Cepat)" } } })
+	end))
+	local btnNormSummit = addButton("AutoSummitTab", 41.05, "Kecepatan Normal (2.5s)", "All")
+	track(btnNormSummit.MouseButton1Click:Connect(function()
+		State.AutoSummitSpeedVal = 2.5; save()
+		Notify({ title = "Auto Summit", key = "summit_spd", dur = 2, lines = { { "ok", "Jeda Auto Summit diset ke 2.5s (Normal)" } } })
+	end))
 end
 
 do
