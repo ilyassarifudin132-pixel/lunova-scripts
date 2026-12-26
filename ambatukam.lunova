@@ -1102,6 +1102,12 @@ local function addTabIcon(parent, tabKey, col)
 		bar(bub, 6, 1.5, 6, 3.2, 0, col)
 		bar(bub, 4.5, 1.5, 5.2, 6.2, 0, col)
 		bar(ic, 3.5, 1.6, 5.5, 12.8, -35, col)
+	elseif tabKey == "MagicWand" then
+		bar(ic, 12.5, 2.0, 6.2, 10.2, -45, col)
+		bar(ic, 5.5, 1.4, 11.8, 4.2, 0, col)
+		bar(ic, 1.4, 5.5, 11.8, 4.2, 0, col)
+		bar(ic, 3.2, 1.2, 14.2, 7.6, 45, col)
+		bar(ic, 3.2, 1.2, 8.2, 2.2, 45, col)
 	else
 		local gear = N("Frame", { Size = UDim2.fromOffset(8.5, 8.5), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(8, 8), BackgroundTransparency = 1, ZIndex = 4 }, ic)
 		corner(gear, 99)
@@ -1415,7 +1421,8 @@ local function refreshView()
 			or activeTab == "Teleport" and "Teleport"
 			or activeTab == "Server" and "Server"
 			or activeTab == "LiveChat" and "LiveChat"
-			or (activeTab == "Gerak" or activeTab == "CustomMoveTab") and "Mount"
+			or activeTab == "Gerak" and "Mount"
+			or activeTab == "CustomMoveTab" and "MagicWand"
 			or "Overview"
 		modeBadgeIcon = addTabIcon(topBar, badgeKind, T.Accent)
 		modeBadgeIcon.Position = UDim2.new(0, 10, 0.5, -8)
@@ -1466,7 +1473,7 @@ createTabButton("Server", "Server & ID", 6, "Server")
 createTabButton("Sistem", "Sistem & Audio", 7, "Sistem")
 createTabButton("LiveChat", "Live Chat", 8, "LiveChat")
 createTabButton("AvaPreview", "Ava Preview", 9, "Overview")
-createTabButton("CustomMoveTab", "Custom & Rec", 10, "Mount")
+createTabButton("CustomMoveTab", "Custom & Rec", 10, "MagicWand")
 
 track(searchBox:GetPropertyChangedSignal("Text"):Connect(refreshView))
 
@@ -1544,9 +1551,9 @@ end
 local function addRecLabelBelow(tabName, textStr, order, mode)
 	local lbl = N("TextLabel", {
 		Size = UDim2.new(1, -8, 0, 16), BackgroundTransparency = 1, LayoutOrder = order,
-		Text = "  " .. tostring(textStr or "Rekomend 50%"),
+		Text = tostring(textStr or "Rekomend 50%"),
 		Font = Enum.Font.GothamBold, TextSize = 9,
-		TextColor3 = Color3.fromRGB(102, 224, 156),
+		TextColor3 = T.Muted,
 		TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 4,
 	}, body)
 	lbl:SetAttribute("Tab", tabName)
