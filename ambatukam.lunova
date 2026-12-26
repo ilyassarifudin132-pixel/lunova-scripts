@@ -1935,9 +1935,11 @@ task.spawn(function()
 end)
 
 ---------------------------------------------------------------------
--- AUTO CHECKPOINT & SUMMIT
+-- AUTO CHECKPOINT & SUMMIT (AUTO SCAN DINAMIS SESUAI MAP AKTIF, TANPA BATAS CP 29)
 ---------------------------------------------------------------------
 local MountRunner = { active = false, token = 0 }
+
+local CP_FOLDER_KEYWORDS = { "checkpoint", "checkpoints", "cp", "stages", "stage", "level", "levels", "obbys", "obby", "mount", "summit" }
 
 local function extractPartPosAndCFrame(obj)
 	if not obj or not obj.Parent then return nil, nil end
@@ -1968,45 +1970,74 @@ local function isSummitCandidate(fullName)
 	return false
 end
 
-local function isCheckpointCandidate(obj, fullName)
+local function isCheckpointCandidate(obj, fullName, underCpFolder)
 	local n = lower(fullName)
 	if isSummitCandidate(fullName) then return false end
 	if obj:IsA("SpawnLocation") then return true end
+	if underCpFolder and tostring(obj.Name or ""):match("%d+") then
+		return true
+	end
 	for _, w in ipairs({ "checkpoint", "cp", "stage", "level", "pos", "check", "flag", "beacon", "way", "point", "camp", "basecamp" }) do
 		if n:find(w, 1, true) then return true end
 	end
 	return false
 end
 
+local function findCheckpointContainer()
+	for _, child in ipairs(Workspace:GetChildren()) do
+		if child:IsA("Folder") or child:IsA("Model") then
+			local lname = lower(child.Name)
+			for _, kw in ipairs(CP_FOLDER_KEYWORDS) do
+				if lname == kw or lname:find(kw, 1, true) then
+					return child
+				end
+			end
+		end
+	end
+	return nil
+end
+
 local function collectMountNodes()
-	local checkpoints, summits, seenPositions = {}, {}, {}
-	local function pushUnique(bucket, obj, fullName, pos, cf, idxNum)
+	local checkpoints, summits, seenPositions, seenOrders = {}, {}, {}, {}
+	local cpContainer = findCheckpointContainer()
+
+	local function pushUnique(bucket, obj, fullName, pos, cf, idxNum, isCpBucket)
 		if typeof(pos) ~= "Vector3" or typeof(cf) ~= "CFrame" then return end
 		if pos.Magnitude < 1 or pos.Magnitude > 50000 then return end
 		for _, prev in ipairs(seenPositions) do
 			if (prev - pos).Magnitude < 6 then return end
 		end
+		if isCpBucket and idxNum < 999999 then
+			if seenOrders[idxNum] then return end
+			seenOrders[idxNum] = true
+		end
 		table.insert(seenPositions, pos)
 		table.insert(bucket, { obj = obj, name = fullName, pos = pos, cf = cf, order = idxNum })
 	end
-	for _, d in ipairs(Workspace:GetDescendants()) do
-		if not inPlayerChar(d) and not inCharacter(d) and not (gui and d:IsDescendantOf(gui)) then
-			if d:IsA("BasePart") or d:IsA("SpawnLocation") or d:IsA("Attachment") then
-				local fullName = tostring(d.Name or "")
-				local anc = d.Parent
-				if anc and anc ~= Workspace and anc ~= Workspace:FindFirstChild("Terrain") then
-					fullName = tostring(anc.Name) .. "/" .. fullName
-				end
-				if isSummitCandidate(fullName) then
-					local pos, cf = extractPartPosAndCFrame(d)
-					pushUnique(summits, d, tostring(d.Name), pos, cf, parseOrderNumber(fullName))
-				elseif isCheckpointCandidate(d, fullName) then
-					local pos, cf = extractPartPosAndCFrame(d)
-					pushUnique(checkpoints, d, tostring(d.Name), pos, cf, parseOrderNumber(fullName))
+
+	local scanRoots = cpContainer and { cpContainer, Workspace } or { Workspace }
+	for _, rootObj in ipairs(scanRoots) do
+		local isPrimaryRoot = (rootObj == cpContainer)
+		for _, d in ipairs(rootObj:GetDescendants()) do
+			if not inPlayerChar(d) and not inCharacter(d) and not (gui and d:IsDescendantOf(gui)) then
+				if d:IsA("BasePart") or d:IsA("SpawnLocation") or d:IsA("Attachment") or (isPrimaryRoot and d:IsA("Model")) then
+					local fullName = tostring(d.Name or "")
+					local anc = d.Parent
+					if anc and anc ~= Workspace and anc ~= Workspace:FindFirstChild("Terrain") then
+						fullName = tostring(anc.Name) .. "/" .. fullName
+					end
+					if isSummitCandidate(fullName) then
+						local pos, cf = extractPartPosAndCFrame(d)
+						pushUnique(summits, d, tostring(d.Name), pos, cf, parseOrderNumber(fullName), false)
+					elseif isCheckpointCandidate(d, fullName, isPrimaryRoot) then
+						local pos, cf = extractPartPosAndCFrame(d)
+						pushUnique(checkpoints, d, tostring(d.Name), pos, cf, parseOrderNumber(fullName), true)
+					end
 				end
 			end
 		end
 	end
+
 	table.sort(checkpoints, function(a, b)
 		if a.order ~= b.order then return a.order < b.order end
 		if math.abs(a.pos.Y - b.pos.Y) > 6 then return a.pos.Y < b.pos.Y end
@@ -2073,8 +2104,7 @@ local function startAutoCheckpointSequence()
 	task.spawn(function()
 		local highestOrderReached = 0
 		local visitedSignatures = {}
-		local lastScannedCount = -1
-		local lastScannedSummitCount = -1
+		local lastScannedKey = ""
 
 		while Hub.Running and State.AutoCheckpoint and MountRunner.token == myToken do
 			if not alive(LP) then task.wait(0.8); continue end
@@ -2082,38 +2112,42 @@ local function startAutoCheckpointSequence()
 			local checkpoints, summits = collectMountNodes()
 			local totalCp = #checkpoints
 			local totalSummit = #summits
+			local minCpNum = (totalCp > 0 and checkpoints[1].order < 999999) and checkpoints[1].order or 1
+			local maxCpNum = (totalCp > 0 and checkpoints[totalCp].order < 999999) and checkpoints[totalCp].order or totalCp
+			local scanKey = tostring(totalCp) .. ":" .. tostring(minCpNum) .. "-" .. tostring(maxCpNum) .. ":" .. tostring(totalSummit)
 
-			if totalCp ~= lastScannedCount or totalSummit ~= lastScannedSummitCount then
-				lastScannedCount = totalCp
-				lastScannedSummitCount = totalSummit
-				setStatus("Scan CP: " .. tostring(totalCp) .. " CP terdeteksi | " .. tostring(totalSummit) .. " Summit")
+			if scanKey ~= lastScannedKey then
+				lastScannedKey = scanKey
+				local rangeTxt = totalCp > 0 and ("CP " .. tostring(minCpNum) .. " s/d " .. tostring(maxCpNum) .. " (" .. tostring(totalCp) .. " CP)") or "0 CP"
+				setStatus("Auto Scan Map: " .. rangeTxt .. " | " .. tostring(totalSummit) .. " Summit")
 				Notify({
-					title = "Auto Scan Checkpoint",
+					title = "Auto Scan Checkpoint Map",
 					key = "verx_cp_scan",
 					dur = 3.2,
 					lines = {
-						{ "info", "Terdeteksi " .. tostring(totalCp) .. " Checkpoint & " .. tostring(totalSummit) .. " Summit di map" },
-						{ "ok", "Mulai bergerak berurutan tanpa kembali ke CP sebelumnya" },
+						{ "info", "Scan otomatis map: " .. rangeTxt .. " & " .. tostring(totalSummit) .. " Summit" },
+						{ "ok", "Menyesuaikan CP yang tersedia di map saat ini" },
 					},
 				})
 			end
 
 			if totalCp == 0 and totalSummit == 0 then
-				setStatus("Auto Checkpoint: part checkpoint tidak ditemukan")
+				setStatus("Auto Checkpoint: checkpoint tidak ditemukan di map")
 				task.wait(3); continue
 			end
 
+			local stepIndex = 0
 			for idx, cp in ipairs(checkpoints) do
 				if not Hub.Running or not State.AutoCheckpoint or MountRunner.token ~= myToken then break end
 
 				local cpOrder = tonumber(cp.order) or idx
 				local sig = makeNodeSignature(cp)
 
-				-- Cegah kembali ke CP yang sudah dilewati atau memiliki urutan lebih kecil dari progres tertinggi
 				if visitedSignatures[sig] or (cpOrder < highestOrderReached) then
 					continue
 				end
 
+				stepIndex += 1
 				visitedSignatures[sig] = true
 				if cpOrder > highestOrderReached then
 					highestOrderReached = cpOrder
@@ -2123,17 +2157,24 @@ local function startAutoCheckpointSequence()
 				if curPos and curCF then cp.pos, cp.cf = curPos, curCF end
 
 				moveSafelyToTarget(cp)
+				task.wait(0.12)
+				local rNow = rootOf(LP)
+				if rNow and cp.cf and (rNow.Position - cp.pos).Magnitude > 18 then
+					moveSafelyToTarget(cp)
+				end
+
 				local delaySec = getSummitDelaySeconds()
-				local statusStr = "CP " .. tostring(idx) .. "/" .. tostring(totalCp) .. " (" .. tostring(cp.name) .. ") | Delay: " .. tostring(delaySec) .. "s"
+				local displayCpNum = (cpOrder < 999999) and cpOrder or stepIndex
+				local statusStr = "CP " .. tostring(displayCpNum) .. " / " .. tostring(maxCpNum) .. " (" .. tostring(cp.name) .. ") | Jeda: " .. tostring(delaySec) .. "s"
 				setStatus(statusStr)
 
 				Notify({
-					title = "Checkpoint " .. tostring(idx) .. "/" .. tostring(totalCp),
+					title = "Checkpoint " .. tostring(displayCpNum) .. " / " .. tostring(maxCpNum),
 					key = "verx_cp_step",
 					dur = 2.6,
 					lines = {
 						{ "ok", "Menuju & melewati: " .. tostring(cp.name) },
-						{ "info", "Progres berlanjut maju • Jeda: " .. tostring(delaySec) .. "s" },
+						{ "info", "Auto scan map aktif • Jeda: " .. tostring(delaySec) .. "s" },
 					},
 				})
 
@@ -2158,15 +2199,13 @@ local function startAutoCheckpointSequence()
 						dur = 4,
 						lines = {
 							{ "ok", "Berhasil menuju puncak/summit: " .. tostring(targetSummit.name) },
-							{ "info", "Semua " .. tostring(totalCp) .. " checkpoint telah dilalui berurutan" },
+							{ "info", "Seluruh " .. tostring(totalCp) .. " checkpoint di map selesai dilalui" },
 						},
 					})
 				end
-				-- Reset riwayat untuk siklus baru berikutnya setelah puncak tercapai
 				highestOrderReached = 0
 				table.clear(visitedSignatures)
-				lastScannedCount = -1
-				lastScannedSummitCount = -1
+				lastScannedKey = ""
 			end
 
 			task.wait(math.min(2, getSummitDelaySeconds()))
