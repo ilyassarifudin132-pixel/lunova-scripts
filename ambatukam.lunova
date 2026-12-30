@@ -6902,7 +6902,7 @@ applyLanguageToUI(win)
 					local own = obj.Name .. " " .. (obj.Parent and obj.Parent.Name or "") .. " " .. (model and model.Name or "")
 					if prompt then own = d.ActionText .. " " .. d.ObjectText .. " " .. own end
 					local fake = has(text, { "musik", "music", "keyboard", "monkey", "clock" })
-					if not fake and has(own, KEY) and not has(own, { "gembok", "padlock", "pintu", "door", "lock" }) then
+					if not fake and (has(own, KEY) or prompt and has(d.ActionText, { "ambil", "take", "pick" })) and not has(own, { "gembok", "padlock", "pintu", "door", "lock" }) then
 						kind = "KUNCI" table.insert(keys, obj)
 					elseif not fake and has(text, LOCK) then kind = "GEMBOK/PINTU" table.insert(locks, obj)
 					elseif prompt or click then kind = "MISI" table.insert(tasks, obj) end
@@ -6924,24 +6924,43 @@ applyLanguageToUI(win)
 		return nil
 	end
 
-	-- pilih sensor terdekat yang belum dicoba dalam 15 detik
+	-- pilih sensor yang paling jarang dicoba, lalu yang terdekat
+	local visits = setmetatable({}, { __mode = "k" })
 	local function nearest(list)
-		local root, best, dist = rootOf(LP), nil, math.huge
+		local root, best, score = rootOf(LP), nil, math.huge
 		if not root then return nil end
 		for _, o in ipairs(list) do
 			local p = o.Parent and partOf(o)
-			if p and os.clock() - (tried[o] or -60) > 15 then
-				local m = (p.Position - root.Position).Magnitude
-				if m < dist then best, dist = o, m end
+			if p and os.clock() - (tried[o] or -60) > 8 then
+				local value = (visits[o] or 0) * 100000 + (p.Position - root.Position).Magnitude
+				if value < score then best, score = o, value end
 			end
 		end
 		return best
+	end
+
+	-- kunci berurutan: baca "Selanjutnya: Bunga" di layar
+	local SYMBOL = { bintang = "star", bunga = "flower", daun = "leaf", bulan = "moon", hati = "heart", ikan = "fish", ayam = "chicken", burung = "bird" }
+	local function nextSymbol()
+		local pg = LP:FindFirstChildOfClass("PlayerGui")
+		for _, d in ipairs(pg and pg:GetDescendants() or {}) do
+			if d:IsA("TextLabel") then
+				local rest = string.lower((d.Text:gsub("<[^>]->", ""))):match("selanjutnya:(.*)")
+				if rest then
+					for id, en in pairs(SYMBOL) do
+						if rest:find(id, 1, true) then return { id, en } end
+					end
+				end
+			end
+		end
+		return nil
 	end
 
 	local function use(o)
 		local part, root = partOf(o), rootOf(LP)
 		if not part or not root then return end
 		tried[o] = os.clock()
+		visits[o] = (visits[o] or 0) + 1
 		LP.Character:PivotTo(CFrame.new(part.Position + Vector3.new(0, 3, 0)))
 		task.wait(0.5)
 		if o:IsA("ProximityPrompt") then
@@ -6987,7 +7006,7 @@ applyLanguageToUI(win)
 		return nearest(#front > 0 and front or locks)
 	end
 
-	local carrying = false
+	local carrying, misses = false, 0
 	local function step()
 		local hum = humOf(LP)
 		if not hum or hum.Health <= 0 then carrying, tried = false, {} return end
@@ -6996,7 +7015,11 @@ applyLanguageToUI(win)
 		local main = not goalText or goalText:find("kunci") ~= nil
 
 		if not main then
-			local mission = nearest(tasks) or nearest(locks)
+			local symbol, match = nextSymbol(), {}
+			for _, o in ipairs(symbol and tasks or {}) do
+				if o.Parent and has(describe(o), symbol) then table.insert(match, o) end
+			end
+			local mission = nearest(match) or nearest(tasks) or nearest(locks)
 			if mission then note("Misi: " .. mission.Parent.Name) use(mission) end
 			return
 		end
@@ -7015,24 +7038,24 @@ applyLanguageToUI(win)
 			end
 			return
 		end
-		local key = nearest(keys)
-		if key then
-			note("Ambil kunci: " .. key.Parent.Name)
-			use(key)
-			carrying = true
-			return
+		local target = nearest(keys)
+		if not target then
+			-- kunci belum terlihat: hanya periksa laci/lemari
+			local boxes = {}
+			for _, o in ipairs(tasks) do
+				if o.Parent and has(describe(o), { "laci", "drawer", "lemari", "cabinet", "wardrobe", "cupboard" }) then table.insert(boxes, o) end
+			end
+			target = nearest(boxes)
 		end
-		local boxes = {}
-		for _, o in ipairs(tasks) do
-			if o.Parent and has(describe(o), { "laci", "drawer", "lemari", "cabinet", "wardrobe", "cupboard" }) then table.insert(boxes, o) end
-		end
-		local box = nearest(boxes)
-		if box then
-			note("Cari kunci di " .. box.Parent.Name)
-			use(box)
-		else
-			note("Kunci belum terdeteksi. Jalankan Scan Map Detail")
-		end
+		if not target then note("Kunci belum terdeteksi. Jalankan Scan Map Detail") return end
+		note("Cari kunci: " .. target.Parent.Name)
+		local part = partOf(target)
+		use(target)
+		-- ke pintu hanya kalau kuncinya benar-benar terambil
+		local gone = not target:IsDescendantOf(Workspace) or (target:IsA("ProximityPrompt") and not target.Enabled) or (part and part.Transparency >= 1 and table.find(keys, target))
+		misses = (gone or heldKey()) and 0 or misses + 1
+		carrying = gone or misses >= 4
+		if misses >= 4 then misses = 0 end
 	end
 
 	-- anti jumpscare: sembunyikan gambar dan matikan suaranya
