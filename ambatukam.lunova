@@ -7143,6 +7143,19 @@ end)()
 		return kart
 	end
 
+	-- gas dan setir lewat input bawaan game (tombol W / A / D)
+	local VIM; pcall(function() VIM = game:GetService("VirtualInputManager") end)
+	local held = {}
+	local function press(key, down)
+		if VIM and held[key] ~= down then
+			held[key] = down
+			pcall(function() VIM:SendKeyEvent(down, Enum.KeyCode[key], false, game) end)
+		end
+	end
+	local function release()
+		press("W", false) press("A", false) press("D", false)
+	end
+
 	-- bagian yang digerakkan: kursi, atau badan kart / karakter
 	local function vehicle()
 		local hum, root = humOf(LP), rootOf(LP)
@@ -7300,6 +7313,10 @@ end)()
 		body.AssemblyAngularVelocity = Vector3.zero
 		body.CFrame = CFrame.lookAt(body.Position, body.Position + heading)
 		if body:IsA("VehicleSeat") then body.ThrottleFloat = 1 end
+		local side = (body.CFrame.LookVector * Vector3.new(1, 0, 1)):Cross(dir).Y
+		press("W", true)
+		press("A", side > 0.12)
+		press("D", side < -0.12)
 
 		if os.clock() - checkAt > 1.5 then
 			if checkPos and (body.Position - checkPos).Magnitude < 6 and not manual then
@@ -7329,12 +7346,106 @@ end)()
 		addToggle("HellTab", info[2], info[3], info[1], 50 + i / 10, function() lastBody = nil end, "All")
 	end
 
+	-- mode sensor: meluncur dari sensor checkpoint ke sensor finish
+	local visited = {}
+	local function sensors()
+		local list = {}
+		for _, d in ipairs(Workspace:GetDescendants()) do
+			local part = d:IsA("TouchTransmitter") and d.Parent
+			if part and part:IsA("BasePart") then
+				local name = string.lower(part.Name .. " " .. (part.Parent and part.Parent.Name or ""))
+				local isFinish = name:find("finish") or name:find("goal")
+				if isFinish or name:find("checkpoint") or name:find("stage") or name:find("progress") or name:match("cp%s*%d+") then
+					table.insert(list, { part = part, finish = isFinish and true or false, num = tonumber(name:match("%d+")) })
+				end
+			end
+		end
+		return list
+	end
+
+	-- urut nomor; tanpa nomor pilih yang terdekat; finish paling akhir
+	local function nextSensor(pos)
+		local best, score
+		for _, s in ipairs(sensors()) do
+			if not visited[s.part] then
+				local value = s.finish and 1e9 or s.num and s.num * 1e5 or (s.part.Position - pos).Magnitude
+				if not score or value < score then best, score = s, value end
+			end
+		end
+		return best
+	end
+
+	local function glide(part)
+		local root = rootOf(LP)
+		while State.HellSensor and Hub.Running and root and root.Parent and part.Parent do
+			local delta = part.Position + Vector3.new(0, 5, 0) - root.Position
+			if delta.Magnitude < 6 then break end
+			local step = delta.Unit * math.min(delta.Magnitude, (State.HellBoost and 150 or 85) * task.wait())
+			local model = findKart()
+			if model and not model:IsDescendantOf(LP.Character) then model:PivotTo(model:GetPivot() + step) end
+			LP.Character:PivotTo(LP.Character:GetPivot() + step)
+			root.AssemblyLinearVelocity = Vector3.zero
+		end
+		if root and part.Parent and firetouchinterest then
+			firetouchinterest(root, part, 0)
+			firetouchinterest(root, part, 1)
+		end
+	end
+
+	State.HellSensor = false
+	addToggle("HellTab", "Auto Race Sensor", "Lewati sensor checkpoint sampai finish", "HellSensor", 50.4, function(on)
+		visited = {}
+		if on then State.HellRace, State.HellPass = false, false end
+	end, "All")
+	task.spawn(function()
+		while Hub.Running do
+			if State.HellSensor then
+				local root = rootOf(LP)
+				local target = root and nextSensor(root.Position)
+				if target then
+					local ok, err = pcall(glide, target.part)
+					if not ok then warn("VERX sensor: " .. tostring(err)) end
+					visited[target.part] = true
+					if target.finish then note("Finish") task.wait(8) visited = {} end
+				else
+					note("Sensor checkpoint / finish belum terdeteksi")
+					task.wait(3)
+					visited = {}
+				end
+			end
+			task.wait(0.2)
+		end
+	end)
+
+	-- diagnosa: catat susunan kart ke file
+	local debugButton = addButton("HellTab", 50.5, "Cek Kart (simpan laporan)", "All")
+	track(debugButton.MouseButton1Click:Connect(function()
+		local hum, root = humOf(LP), rootOf(LP)
+		if not hum or not root then return end
+		local out = {
+			"Seat: " .. tostring(hum.SeatPart and hum.SeatPart:GetFullName()),
+			"State: " .. tostring(hum:GetState()) .. " | PlatformStand " .. tostring(hum.PlatformStand),
+			"Root anchored: " .. tostring(root.Anchored) .. " | assembly: " .. root.AssemblyRootPart:GetFullName(),
+		}
+		for _, d in ipairs(Workspace:GetDescendants()) do
+			if d:IsA("BasePart") and (d.Position - root.Position).Magnitude < 10 and #out < 150 then
+				table.insert(out, d.ClassName .. " | " .. d:GetFullName() .. " | anchored " .. tostring(d.Anchored))
+			end
+		end
+		for _, d in ipairs(LP.Character:GetDescendants()) do
+			if d:IsA("LocalScript") or d:IsA("Constraint") then table.insert(out, d.ClassName .. " | " .. d.Name) end
+		end
+		local ok = writefile and pcall(writefile, "VerxKartDebug.txt", table.concat(out, "\n"))
+		note(ok and "Tersimpan: VerxKartDebug.txt" or "Gagal menyimpan laporan")
+	end))
+
 	local last = 0
 	track(RunService.Heartbeat:Connect(function()
 		if not Hub.Running then return end
 		local now = os.clock()
 		if now - last < 0.05 then return end
 		last = now
+		if not (State.HellRace or State.HellPass) then release() end
 		if not (State.HellRace or State.HellPass or State.HellBoost) then return end
 		if now - scannedAt > 30 then
 			pcall(scanMap)
