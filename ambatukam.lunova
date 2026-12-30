@@ -7278,7 +7278,7 @@ end)()
 			return hit and hit.Normal.Y > 0.5 and dir
 		end
 		if road(0, 40) or road(0, 60) or road(0, 80) then return nil end -- masih lurus / hanya celah
-		for _, angle in ipairs({ 30, 45, 60, 75, 90, 110 }) do
+		for _, angle in ipairs({ 12, 20, 30, 45, 60, 75, 90, 110 }) do
 			for _, side in ipairs({ angle, -angle }) do
 				local dir = road(side, 20)
 				if dir and road(side, 32) then return dir end
@@ -7299,75 +7299,57 @@ end)()
 			heading, flyUntil = look.Magnitude > 0.1 and look.Unit or Vector3.new(0, 0, -1), 0
 		end
 		local pos = body.Position
-		if finish and (finish - pos).Magnitude < 12 then return end
-
-		local target, broken
-		if State.HellPass then target = chaseTarget(pos) end
-		local ground = ray(body, pos, Vector3.new(0, -10, 0))
-		if not target then target, broken = roadTarget(body, heading) end
-		if finish and (finish - pos).Magnitude < 90 then target = finish end
 		local sharp = corner(body, heading)
-		if sharp then target, broken = pos + sharp * 22, false end
-		if not target then
-			-- tidak ada jalan sama sekali: melayang ke checkpoint / finish terdekat
-			local best, dist = finish, finish and (finish - pos).Magnitude or math.huge
-			for _, p in pairs(checks) do
-				local m = (p - pos).Magnitude
-				if m > 30 and m < dist and (p - pos):Dot(heading) > 0 then best, dist = p, m end
-			end
-			target, broken = best or pos + heading * 40, true
+		local dir = sharp or heading -- lurus terus kecuali jalan di depan habis
+		if State.HellPass then
+			local chase = chaseTarget(pos)
+			local flat = chase and (chase - pos) * Vector3.new(1, 0, 1)
+			if flat and flat.Magnitude > 8 and flat.Unit:Dot(heading) > 0.8 then dir = flat.Unit end
 		end
+		heading = heading:Lerp(dir, sharp and 0.35 or 0.08)
+		heading = heading.Magnitude > 0.1 and heading.Unit or dir
 
-		local flat = (target - pos) * Vector3.new(1, 0, 1)
-		if flat.Magnitude < 1 then return end
-		local dir = flat.Unit
-
-		-- jalur putus, tidak rata, menanjak, atau ada penghalang: mode terbang
-		local ahead = ray(body, pos + dir * 16 + Vector3.new(0, 20, 0), Vector3.new(0, -50, 0))
-		local rough = not ground or not ahead or math.abs(ahead.Position.Y - ground.Position.Y) > 3
-		local wall = ray(body, pos, dir * (sharp and 10 or 24))
+		-- sensor tinggi: permukaan paling tinggi di depan (tanjakan dan rintangan)
+		local top
+		local right = Vector3.new(-heading.Z, 0, heading.X) * 3
+		for _, reach in ipairs({ 0, 6, 12, 20, 30 }) do
+			for _, side in ipairs({ -1, 0, 1 }) do
+				local hit = ray(body, pos + heading * reach + right * side + Vector3.new(0, 14, 0), Vector3.new(0, -45, 0))
+				if hit and hit.Normal.Y > 0.3 and (not top or hit.Position.Y > top) then top = hit.Position.Y end
+			end
+		end
+		local wall = ray(body, pos, heading * 18)
 		wall = wall and wall.Normal.Y < 0.5
-		if broken or rough or wall then flyUntil = os.clock() + 0.7 end
 
 		local speed = State.HellBoost and 150 or 85
-		local rise = body.AssemblyLinearVelocity.Y
-		if sharp then speed = 40 flyUntil = 0 end
-		if os.clock() < flyUntil then
-			local height = math.max(target.Y, ahead and ahead.Position.Y or target.Y) + 7
-			if wall then height = pos.Y + 18 speed = 40 end
-			rise = math.clamp((height - pos.Y) * 6, -60, 70)
-		end
-		-- abaikan koreksi kecil, belok halus hanya kalau memang tikungan
-		local turn = math.deg(math.acos(math.clamp(heading:Dot(dir), -1, 1)))
-		if turn < 12 and not (finish and (finish - pos).Magnitude < 90) then dir = heading end
-		heading = heading:Lerp(dir, sharp and 0.45 or turn > 35 and 0.25 or 0.1)
-		heading = heading.Magnitude > 0.1 and heading.Unit or dir
-		body.AssemblyLinearVelocity = heading * speed + Vector3.new(0, rise, 0)
-		body.AssemblyAngularVelocity = Vector3.zero
-		body.CFrame = CFrame.lookAt(body.Position, body.Position + heading)
-		if body:IsA("VehicleSeat") then body.ThrottleFloat = 1 end
-		local side = (body.CFrame.LookVector * Vector3.new(1, 0, 1)):Cross(dir).Y
-		press("W", true)
-		press("A", side > 0.25)
-		press("D", side < -0.25)
+		if sharp then speed = 40 end
+		local rise = 0 -- tanpa jalan di bawah: tetap melayang rata
+		if top then rise = math.clamp((top + 5 - pos.Y) * 8, -50, 90) end
+		if wall then rise, speed = 80, 35 end
 
 		if os.clock() - checkAt > 1.5 then
-			if checkPos and (body.Position - checkPos).Magnitude < 6 and not manual then
+			if checkPos and (pos - checkPos).Magnitude < 6 and not manual then
 				manual = true
 				note("Kart terkunci, pakai mode geser")
 			end
-			checkPos, checkAt = body.Position, os.clock()
+			checkPos, checkAt = pos, os.clock()
 		end
+		press("W", not manual)
+
 		if manual then
-			local step = heading * speed * 0.05
-			local climb = os.clock() < flyUntil and rise * 0.05 or ground and (ground.Position.Y + 3 - pos.Y) * 0.3 or -0.5
-			local model = body:FindFirstAncestorOfClass("Model")
-			if model == kart and kart then
-				kart:PivotTo(kart:GetPivot() + step + Vector3.new(0, climb, 0))
-			else
-				LP.Character:PivotTo(LP.Character:GetPivot() + step + Vector3.new(0, climb, 0))
-			end
+			local look = body.CFrame.LookVector * Vector3.new(1, 0, 1)
+			local yaw = look.Magnitude > 0.1 and math.atan2(look.Unit:Cross(heading).Y, look.Unit:Dot(heading)) or 0
+			local move = CFrame.new(pos + heading * speed * 0.05 + Vector3.new(0, rise * 0.05, 0)) * CFrame.Angles(0, yaw, 0) * CFrame.new(-pos)
+			local model = findKart()
+			if model and not model:IsDescendantOf(LP.Character) then model:PivotTo(move * model:GetPivot()) end
+			LP.Character:PivotTo(move * LP.Character:GetPivot())
+			body.AssemblyLinearVelocity = Vector3.zero
+		else
+			body.AssemblyLinearVelocity = heading * speed + Vector3.new(0, rise, 0)
+			body.CFrame = CFrame.lookAt(pos, pos + heading)
+			if body:IsA("VehicleSeat") then body.ThrottleFloat = 1 end
 		end
+		body.AssemblyAngularVelocity = Vector3.zero
 	end
 
 	for i, info in ipairs({
@@ -7376,7 +7358,10 @@ end)()
 		{ "HellBoost", "Boost Race", "Kecepatan 85 jadi 150" },
 	}) do
 		State[info[1]] = false
-		addToggle("HellTab", info[2], info[3], info[1], 50 + i / 10, function() lastBody = nil end, "All")
+		addToggle("HellTab", info[2], info[3], info[1], 50 + i / 10, function(on)
+			lastBody = nil
+			if on and info[1] ~= "HellBoost" then State.HellSensor = false end
+		end, "All")
 	end
 
 	-- mode sensor: meluncur dari sensor checkpoint ke sensor finish
