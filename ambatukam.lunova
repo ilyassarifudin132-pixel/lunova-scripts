@@ -7110,6 +7110,204 @@ applyLanguageToUI(win)
 	end)
 end)()
 
+;(function()
+	local n = string.lower(CurrentMapName)
+	if not ((n:find("kart") or n:find("cart")) and (n:find("neraka") or n:find("kerajaan") or n:find("hell") or n:find("kingdom"))) then return end
+	State.AutoCheckpoint = false
+	Hub.OnlyTabs = { HellTab = true, Overview = true, Teleport = true, Sistem = true, LiveChat = true }
+	Hub.TabNames = { HellTab = "Kart Race" }
+	createTabButton("HellTab", "Kart Race", 1, "HellTab")
+
+	local function note(text)
+		pcall(Notify, { title = "Kart Race", key = "verx_hell", dur = 3, lines = { { "info", text } } })
+	end
+
+	-- auto scan map: gerbang finish dan checkpoint
+	local finish, checks, scannedAt, notedAt = nil, {}, -30, -30
+	local function scanMap()
+		scannedAt, finish, checks = os.clock(), nil, {}
+		for _, d in ipairs(Workspace:GetDescendants()) do
+			if d:IsA("BasePart") then
+				local name = string.lower(d.Name .. " " .. (d.Parent and d.Parent.Name or ""))
+				local num = tonumber(name:match("checkpoint%s*(%d+)") or name:match("^cp%s*(%d+)"))
+				if name:find("finish") or name:find("goal") then finish = finish or d.Position
+				elseif num then checks[num] = d.Position end
+			end
+		end
+	end
+
+	local function ray(body, from, offset)
+		local params = RaycastParams.new()
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		local ignore = body:GetConnectedParts(true)
+		table.insert(ignore, body)
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr.Character then table.insert(ignore, plr.Character) end
+		end
+		params.FilterDescendantsInstances = ignore
+		params.RespectCanCollide = true
+		return Workspace:Raycast(from, offset, params)
+	end
+
+	-- jejak pemain lain = jalur yang terbukti bisa dilewati
+	local trails = {}
+	local function record()
+		for _, plr in ipairs(Players:GetPlayers()) do
+			local r, hum = rootOf(plr), humOf(plr)
+			if plr ~= LP and r and hum and hum.SeatPart then
+				local t = trails[plr] or {}
+				trails[plr] = t
+				local last = t[#t]
+				local gap = last and (r.Position - last).Magnitude
+				if gap and gap > 120 then table.clear(t) end -- respawn
+				if not gap or gap > 8 then table.insert(t, r.Position) end
+				if #t > 600 then table.remove(t, 1) end
+			end
+		end
+	end
+
+	-- pemain urutan 1: paling dekat dengan finish, atau stat tertinggi
+	local function leader()
+		local best, score
+		for _, plr in ipairs(Players:GetPlayers()) do
+			local r, hum = rootOf(plr), humOf(plr)
+			if plr ~= LP and r and hum and hum.SeatPart then
+				local value = finish and -(r.Position - finish).Magnitude
+				if not value then
+					local ls = plr:FindFirstChild("leaderstats")
+					local stat = ls and (ls:FindFirstChild("Checkpoint") or ls:FindFirstChild("Stage") or ls:FindFirstChild("Lap"))
+					value = stat and tonumber(stat.Value) or 0
+				end
+				if not score or value > score then best, score = plr, value end
+			end
+		end
+		return best
+	end
+
+	-- titik tujuan dari jejak pemain urutan 1
+	local function chaseTarget(pos)
+		local plr = leader()
+		local t = plr and trails[plr]
+		if not t then return nil end
+		local index, dist = nil, 60
+		for i, p in ipairs(t) do
+			local m = (p - pos).Magnitude
+			if m < dist then index, dist = i, m end
+		end
+		if index and index + 3 <= #t then return t[index + 3] end
+		return nil -- sudah di depan atau jejaknya terlalu jauh
+	end
+
+	-- cari sambungan jalan di depan: coba lurus dulu, lalu makin menyamping
+	local function roadTarget(body, heading)
+		local pos = body.Position
+		for _, reach in ipairs({ 24, 45, 80, 130 }) do
+			for _, angle in ipairs({ 0, 15, -15, 30, -30, 50, -50, 75, -75 }) do
+				local dir = CFrame.Angles(0, math.rad(angle), 0):VectorToWorldSpace(heading)
+				local hit = ray(body, pos + dir * reach + Vector3.new(0, 45, 0), Vector3.new(0, -120, 0))
+				if hit and hit.Normal.Y > 0.5 and math.abs(hit.Position.Y - pos.Y) < 40 then
+					-- reach > 24 berarti jalannya terputus
+					return hit.Position, reach > 24
+				end
+			end
+		end
+		return nil
+	end
+
+	local heading, flyUntil, lastBody
+	local function drive()
+		local hum = humOf(LP)
+		local body = hum and hum.SeatPart
+		if not body then
+			if os.clock() - notedAt > 10 then notedAt = os.clock() note("Naik kart dulu") end
+			lastBody = nil
+			return
+		end
+		if body ~= lastBody then
+			lastBody = body
+			local look = body.CFrame.LookVector * Vector3.new(1, 0, 1)
+			heading, flyUntil = look.Magnitude > 0.1 and look.Unit or Vector3.new(0, 0, -1), 0
+		end
+		local pos = body.Position
+		if finish and (finish - pos).Magnitude < 12 then return end
+
+		local target, broken
+		if State.HellPass then target = chaseTarget(pos) end
+		local ground = ray(body, pos, Vector3.new(0, -10, 0))
+		if not target then target, broken = roadTarget(body, heading) end
+		if finish and (finish - pos).Magnitude < 90 then target = finish end
+		if not target then
+			-- tidak ada jalan sama sekali: melayang ke checkpoint / finish terdekat
+			local best, dist = finish, finish and (finish - pos).Magnitude or math.huge
+			for _, p in pairs(checks) do
+				local m = (p - pos).Magnitude
+				if m > 30 and m < dist and (p - pos):Dot(heading) > 0 then best, dist = p, m end
+			end
+			target, broken = best or pos + heading * 40, true
+		end
+
+		local flat = (target - pos) * Vector3.new(1, 0, 1)
+		if flat.Magnitude < 1 then return end
+		local dir = flat.Unit
+
+		-- jalur putus, tidak rata, menanjak, atau ada penghalang: mode terbang
+		local ahead = ray(body, pos + dir * 16 + Vector3.new(0, 20, 0), Vector3.new(0, -50, 0))
+		local rough = not ground or not ahead or math.abs(ahead.Position.Y - ground.Position.Y) > 3
+		local wall = ray(body, pos, dir * 24)
+		wall = wall and wall.Normal.Y < 0.5
+		if broken or rough or wall then flyUntil = os.clock() + 0.7 end
+
+		local speed = State.HellBoost and 150 or 85
+		local rise = body.AssemblyLinearVelocity.Y
+		if os.clock() < flyUntil then
+			local height = math.max(target.Y, ahead and ahead.Position.Y or target.Y) + 7
+			if wall then height = pos.Y + 18 speed = 40 end
+			rise = math.clamp((height - pos.Y) * 6, -60, 70)
+		end
+		heading = heading:Lerp(dir, 0.25)
+		heading = heading.Magnitude > 0.1 and heading.Unit or dir
+		body.AssemblyLinearVelocity = heading * speed + Vector3.new(0, rise, 0)
+		body.AssemblyAngularVelocity = Vector3.zero
+		body.CFrame = CFrame.lookAt(body.Position, body.Position + heading)
+		if body:IsA("VehicleSeat") then body.ThrottleFloat = 1 end
+	end
+
+	for i, info in ipairs({
+		{ "HellRace", "Auto Race to Finish", "Ikuti jalan, terbang di jalur rusak/penghalang" },
+		{ "HellPass", "Auto Salip Player No. 1", "Kejar jalur pemain terdepan lalu salip" },
+		{ "HellBoost", "Boost Race", "Kecepatan 85 jadi 150" },
+	}) do
+		State[info[1]] = false
+		addToggle("HellTab", info[2], info[3], info[1], 50 + i / 10, function() lastBody = nil end, "All")
+	end
+
+	local last = 0
+	track(RunService.Heartbeat:Connect(function()
+		if not Hub.Running then return end
+		local now = os.clock()
+		if now - last < 0.05 then return end
+		last = now
+		if not (State.HellRace or State.HellPass or State.HellBoost) then return end
+		if now - scannedAt > 30 then
+			pcall(scanMap)
+			note("Scan map: finish " .. (finish and "ketemu" or "belum terlihat"))
+		end
+		pcall(record)
+		if State.HellRace or State.HellPass then
+			local ok, err = pcall(drive)
+			if not ok then warn("VERX kart: " .. tostring(err)) end
+		elseif State.HellBoost then
+			local hum = humOf(LP)
+			local seat = hum and hum.SeatPart
+			if seat then
+				local v = seat.AssemblyLinearVelocity
+				local flat = v * Vector3.new(1, 0, 1)
+				if flat.Magnitude > 10 then seat.AssemblyLinearVelocity = flat.Unit * math.max(flat.Magnitude, 150) + Vector3.new(0, v.Y, 0) end
+			end
+		end
+	end))
+end)()
+
 if Hub.updateLangButtons then Hub.updateLangButtons() end
 refreshView()
 Hub.LogMapStatus(CurrentMapName, Hub.IsSupported)
