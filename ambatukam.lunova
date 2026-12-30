@@ -7122,6 +7122,38 @@ end)()
 		pcall(Notify, { title = "Kart Race", key = "verx_hell", dur = 3, lines = { { "info", text } } })
 	end
 
+	-- kart tanpa kursi: cari model kart milik kita
+	local kart, kartAt = nil, -5
+	local function findKart()
+		local root = rootOf(LP)
+		if not root then return nil end
+		if kart and kart.Parent and (kart:GetPivot().Position - root.Position).Magnitude < 15 then return kart end
+		if os.clock() - kartAt < 2 then return nil end
+		kartAt, kart = os.clock(), nil
+		local best = 12
+		for _, d in ipairs(Workspace:GetDescendants()) do
+			if d:IsA("Model") and d ~= LP.Character then
+				local name = string.lower(d.Name)
+				if name:find("kart") or d.Name:find(LP.Name, 1, true) or d.Name == tostring(LP.UserId) then
+					local m = (d:GetPivot().Position - root.Position).Magnitude
+					if m < best then kart, best = d, m end
+				end
+			end
+		end
+		return kart
+	end
+
+	-- bagian yang digerakkan: kursi, atau badan kart / karakter
+	local function vehicle()
+		local hum, root = humOf(LP), rootOf(LP)
+		if not hum or not root or hum.Health <= 0 then return nil end
+		if hum.SeatPart then return hum.SeatPart end
+		local model = findKart()
+		local part = model and (model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart", true))
+		if part and not part.Anchored then return part end
+		return root
+	end
+
 	-- auto scan map: gerbang finish dan checkpoint
 	local finish, checks, scannedAt, notedAt = nil, {}, -30, -30
 	local function scanMap()
@@ -7144,6 +7176,7 @@ end)()
 		for _, plr in ipairs(Players:GetPlayers()) do
 			if plr.Character then table.insert(ignore, plr.Character) end
 		end
+		if kart then table.insert(ignore, kart) end
 		params.FilterDescendantsInstances = ignore
 		params.RespectCanCollide = true
 		return Workspace:Raycast(from, offset, params)
@@ -7154,7 +7187,7 @@ end)()
 	local function record()
 		for _, plr in ipairs(Players:GetPlayers()) do
 			local r, hum = rootOf(plr), humOf(plr)
-			if plr ~= LP and r and hum and hum.SeatPart then
+			if plr ~= LP and r and hum and hum.Health > 0 then
 				local t = trails[plr] or {}
 				trails[plr] = t
 				local last = t[#t]
@@ -7171,7 +7204,7 @@ end)()
 		local best, score
 		for _, plr in ipairs(Players:GetPlayers()) do
 			local r, hum = rootOf(plr), humOf(plr)
-			if plr ~= LP and r and hum and hum.SeatPart then
+			if plr ~= LP and r and hum and hum.Health > 0 then
 				local value = finish and -(r.Position - finish).Magnitude
 				if not value then
 					local ls = plr:FindFirstChild("leaderstats")
@@ -7215,17 +7248,14 @@ end)()
 	end
 
 	local heading, flyUntil, lastBody
+	local checkPos, checkAt, manual = nil, 0, false
 	local function drive()
-		local hum = humOf(LP)
-		local body = hum and hum.SeatPart
-		if not body then
-			if os.clock() - notedAt > 10 then notedAt = os.clock() note("Naik kart dulu") end
-			lastBody = nil
-			return
-		end
+		local body = vehicle()
+		if not body then lastBody = nil return end
 		if body ~= lastBody then
 			lastBody = body
 			local look = body.CFrame.LookVector * Vector3.new(1, 0, 1)
+			checkPos, checkAt, manual = nil, 0, false
 			heading, flyUntil = look.Magnitude > 0.1 and look.Unit or Vector3.new(0, 0, -1), 0
 		end
 		local pos = body.Position
@@ -7270,6 +7300,24 @@ end)()
 		body.AssemblyAngularVelocity = Vector3.zero
 		body.CFrame = CFrame.lookAt(body.Position, body.Position + heading)
 		if body:IsA("VehicleSeat") then body.ThrottleFloat = 1 end
+
+		if os.clock() - checkAt > 1.5 then
+			if checkPos and (body.Position - checkPos).Magnitude < 6 and not manual then
+				manual = true
+				note("Kart terkunci, pakai mode geser")
+			end
+			checkPos, checkAt = body.Position, os.clock()
+		end
+		if manual then
+			local step = heading * speed * 0.05
+			local climb = os.clock() < flyUntil and rise * 0.05 or ground and (ground.Position.Y + 3 - pos.Y) * 0.3 or -0.5
+			local model = body:FindFirstAncestorOfClass("Model")
+			if model == kart and kart then
+				kart:PivotTo(kart:GetPivot() + step + Vector3.new(0, climb, 0))
+			else
+				LP.Character:PivotTo(LP.Character:GetPivot() + step + Vector3.new(0, climb, 0))
+			end
+		end
 	end
 
 	for i, info in ipairs({
@@ -7297,8 +7345,7 @@ end)()
 			local ok, err = pcall(drive)
 			if not ok then warn("VERX kart: " .. tostring(err)) end
 		elseif State.HellBoost then
-			local hum = humOf(LP)
-			local seat = hum and hum.SeatPart
+			local seat = vehicle()
 			if seat then
 				local v = seat.AssemblyLinearVelocity
 				local flat = v * Vector3.new(1, 0, 1)
