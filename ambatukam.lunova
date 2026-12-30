@@ -7247,7 +7247,16 @@ end)()
 	-- cari sambungan jalan di depan: coba lurus dulu, lalu makin menyamping
 	local function roadTarget(body, heading)
 		local pos = body.Position
-		for _, reach in ipairs({ 24, 45, 80, 130 }) do
+		local function ahead(reach)
+			local hit = ray(body, pos + heading * reach + Vector3.new(0, 45, 0), Vector3.new(0, -120, 0))
+			return hit and hit.Normal.Y > 0.5 and math.abs(hit.Position.Y - pos.Y) < 25 and hit.Position
+		end
+		-- lurus selama jalan di depan masih ada; celah pendek diterbangi lurus
+		local near, mid = ahead(24), ahead(45)
+		if near and mid then return mid, false end
+		local over = not near and (mid or ahead(80))
+		if over then return over, true end
+		for _, reach in ipairs({ 45, 24, 80, 130 }) do
 			for _, angle in ipairs({ 0, 15, -15, 30, -30, 50, -50, 75, -75 }) do
 				local dir = CFrame.Angles(0, math.rad(angle), 0):VectorToWorldSpace(heading)
 				local hit = ray(body, pos + dir * reach + Vector3.new(0, 45, 0), Vector3.new(0, -120, 0))
@@ -7255,6 +7264,24 @@ end)()
 					-- reach > 24 berarti jalannya terputus
 					return hit.Position, reach > 24
 				end
+			end
+		end
+		return nil
+	end
+
+	-- sensor tikungan tajam: jalan lurus habis, raba kiri dan kanan
+	local function corner(body, forward)
+		local pos = body.Position
+		local function road(angle, reach)
+			local dir = CFrame.Angles(0, math.rad(angle), 0):VectorToWorldSpace(forward)
+			local hit = ray(body, pos + dir * reach + Vector3.new(0, 12, 0), Vector3.new(0, -35, 0))
+			return hit and hit.Normal.Y > 0.5 and dir
+		end
+		if road(0, 40) or road(0, 60) or road(0, 80) then return nil end -- masih lurus / hanya celah
+		for _, angle in ipairs({ 30, 45, 60, 75, 90, 110 }) do
+			for _, side in ipairs({ angle, -angle }) do
+				local dir = road(side, 20)
+				if dir and road(side, 32) then return dir end
 			end
 		end
 		return nil
@@ -7279,6 +7306,8 @@ end)()
 		local ground = ray(body, pos, Vector3.new(0, -10, 0))
 		if not target then target, broken = roadTarget(body, heading) end
 		if finish and (finish - pos).Magnitude < 90 then target = finish end
+		local sharp = corner(body, heading)
+		if sharp then target, broken = pos + sharp * 22, false end
 		if not target then
 			-- tidak ada jalan sama sekali: melayang ke checkpoint / finish terdekat
 			local best, dist = finish, finish and (finish - pos).Magnitude or math.huge
@@ -7296,18 +7325,22 @@ end)()
 		-- jalur putus, tidak rata, menanjak, atau ada penghalang: mode terbang
 		local ahead = ray(body, pos + dir * 16 + Vector3.new(0, 20, 0), Vector3.new(0, -50, 0))
 		local rough = not ground or not ahead or math.abs(ahead.Position.Y - ground.Position.Y) > 3
-		local wall = ray(body, pos, dir * 24)
+		local wall = ray(body, pos, dir * (sharp and 10 or 24))
 		wall = wall and wall.Normal.Y < 0.5
 		if broken or rough or wall then flyUntil = os.clock() + 0.7 end
 
 		local speed = State.HellBoost and 150 or 85
 		local rise = body.AssemblyLinearVelocity.Y
+		if sharp then speed = 40 flyUntil = 0 end
 		if os.clock() < flyUntil then
 			local height = math.max(target.Y, ahead and ahead.Position.Y or target.Y) + 7
 			if wall then height = pos.Y + 18 speed = 40 end
 			rise = math.clamp((height - pos.Y) * 6, -60, 70)
 		end
-		heading = heading:Lerp(dir, 0.25)
+		-- abaikan koreksi kecil, belok halus hanya kalau memang tikungan
+		local turn = math.deg(math.acos(math.clamp(heading:Dot(dir), -1, 1)))
+		if turn < 12 and not (finish and (finish - pos).Magnitude < 90) then dir = heading end
+		heading = heading:Lerp(dir, sharp and 0.45 or turn > 35 and 0.25 or 0.1)
 		heading = heading.Magnitude > 0.1 and heading.Unit or dir
 		body.AssemblyLinearVelocity = heading * speed + Vector3.new(0, rise, 0)
 		body.AssemblyAngularVelocity = Vector3.zero
@@ -7315,8 +7348,8 @@ end)()
 		if body:IsA("VehicleSeat") then body.ThrottleFloat = 1 end
 		local side = (body.CFrame.LookVector * Vector3.new(1, 0, 1)):Cross(dir).Y
 		press("W", true)
-		press("A", side > 0.12)
-		press("D", side < -0.12)
+		press("A", side > 0.25)
+		press("D", side < -0.25)
 
 		if os.clock() - checkAt > 1.5 then
 			if checkPos and (body.Position - checkPos).Magnitude < 6 and not manual then
