@@ -6845,7 +6845,8 @@ if State.VisualHD then
 end
 applyLanguageToUI(win)
 ;(function()
-	if not string.lower(CurrentMapName):find("opah") then return end
+	local mapName = string.lower(CurrentMapName)
+	if not (mapName:find("opah") or mapName:find("rumah opa") or mapName:find("bersama opa")) then return end
 	State.AutoCheckpoint = false
 	Hub.OnlyTabs = { OpahTab = true, Overview = true, Teleport = true, Sistem = true, LiveChat = true }
 	Hub.TabNames = { OpahTab = "Opah Escape" }
@@ -6864,8 +6865,8 @@ applyLanguageToUI(win)
 	end
 
 	local KEY = { "key", "kunci" }
-	local LOCK = { "padlock", "gembok", "lock", "exit", "keluar", "escape", "maindoor", "frontdoor" }
-	local AVOID = { "buy", "beli", "robux", "revive", "skip", "shop", "toko", "donat", "hide", "sembunyi", "lobby" }
+	local LOCK = { "padlock", "gembok", "lock", "exit", "keluar", "escape", "maindoor", "frontdoor", "front door", "pintu depan", "pintudepan" }
+	local AVOID = { "buy", "beli", "robux", "revive", "skip", "shop", "toko", "donat", "hide", "sembunyi", "lobby", "jumpscare" }
 
 	local function partOf(o)
 		if o:IsA("BasePart") then return o end
