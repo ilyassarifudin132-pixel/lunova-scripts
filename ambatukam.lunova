@@ -1,5 +1,5 @@
 --[[
-	VERX HUB | v8.24   Split Sidebar GUI Edition (No Limit / Register-Safe)
+	VERX HUB | v8.26   Split Sidebar GUI Edition (No Limit / Register-Safe)
 	Model GUI terinspirasi tata letak sidebar kiri + area konten kanan dengan artwork latar,
 	tab navigasi, kotak pencarian/filter, serta notifikasi kartu di kanan atas.
 ]]
@@ -57,7 +57,7 @@ local CFG = {
 	BoolSeekerNames = { "Seeker", "IsSeeker", "IsHunter", "Hunter", "Killer", "IsKiller", "IsIt", "Chaser", "IsChaser" },
 	StringRoleNames = { "Role", "Team", "Type", "PlayerRole", "GameRole" },
 	StudsPerMeter = 1 / 0.28,
-	SaveFile = "VERX_HUB_v824.json",
+	SaveFile = "VERX_HUB_v826.json",
 	BgImage = "rbxassetid://77356506148169",
 	Banner1Id = "rbxassetid://77356506148169",
 	Banner2Id = "rbxassetid://85322689486211",
@@ -151,6 +151,7 @@ end
 ---------------------------------------------------------------------
 local I18N_DICT = {
 	["Ringkasan"] = { en = "Overview", id = "Ringkasan" },
+	["Media Sosial"] = { en = "Social Media", id = "Media Sosial" },
 	["Fitur & Mode"] = { en = "Features & Modes", id = "Fitur & Mode" },
 	["Gerak & Obby"] = { en = "Movement & Obby", id = "Gerak & Obby" },
 	["Visual & ESP"] = { en = "Visual & ESP", id = "Visual & ESP" },
@@ -819,13 +820,101 @@ local function attachDrag(handle, target)
 end
 
 ---------------------------------------------------------------------
+-- Animasi garis-garis bersinar halus (tidak kecepatannya rendah / smooth sweep)
+local function addSlowGlowStripes(parent, radius, stripeCount, speedSec, strokeAlpha)
+	if not parent then return end
+	local count = math.max(2, math.min(6, tonumber(stripeCount) or 3))
+	local period = math.max(4.5, tonumber(speedSec) or 7.5)
+	local holder = Instance.new("Frame")
+	holder.Name = "VerxGlowStripes"
+	holder.Size = UDim2.fromScale(1, 1)
+	holder.Position = UDim2.fromScale(0, 0)
+	holder.BackgroundTransparency = 1
+	holder.BorderSizePixel = 0
+	holder.ClipsDescendants = true
+	holder.ZIndex = math.max(1, (parent.ZIndex or 3) + 1)
+	holder.Parent = parent
+	if radius and radius > 0 then
+		Instance.new("UICorner", holder).CornerRadius = UDim.new(0, radius)
+	end
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Name = "VerxGlowBorder"
+	stroke.Thickness = 1.15
+	stroke.Color = Color3.fromRGB(210, 235, 255)
+	stroke.Transparency = strokeAlpha or 0.45
+	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	stroke.Parent = parent
+
+	local borderGrad = Instance.new("UIGradient")
+	borderGrad.Rotation = 25
+	borderGrad.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0.0, Color3.fromRGB(130, 190, 255)),
+		ColorSequenceKeypoint.new(0.35, Color3.fromRGB(255, 255, 255)),
+		ColorSequenceKeypoint.new(0.7, Color3.fromRGB(145, 225, 255)),
+		ColorSequenceKeypoint.new(1.0, Color3.fromRGB(130, 190, 255)),
+	})
+	borderGrad.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0.0, 0.72),
+		NumberSequenceKeypoint.new(0.5, 0.12),
+		NumberSequenceKeypoint.new(1.0, 0.72),
+	})
+	borderGrad.Parent = stroke
+
+	local stripes = {}
+	for i = 1, count do
+		local st = Instance.new("Frame")
+		st.Name = "GlowStripe_" .. tostring(i)
+		st.Size = UDim2.new(0.14, 0, 2.2, 0)
+		st.AnchorPoint = Vector2.new(0.5, 0.5)
+		st.Position = UDim2.new(((i - 0.5) / count), 0, 0.5, 0)
+		st.Rotation = 22
+		st.BackgroundColor3 = Color3.fromRGB(220, 242, 255)
+		st.BackgroundTransparency = 0.86
+		st.BorderSizePixel = 0
+		st.ZIndex = holder.ZIndex
+		st.Parent = holder
+
+		local sg = Instance.new("UIGradient")
+		sg.Rotation = 90
+		sg.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0.0, 1.0),
+			NumberSequenceKeypoint.new(0.25, 0.55),
+			NumberSequenceKeypoint.new(0.5, 0.22),
+			NumberSequenceKeypoint.new(0.75, 0.55),
+			NumberSequenceKeypoint.new(1.0, 1.0),
+		})
+		sg.Parent = st
+		stripes[#stripes + 1] = { frame = st, phase = (i - 1) / count }
+	end
+
+	task.spawn(function()
+		local elapsed = math.random() * period
+		while Hub.Running and parent.Parent do
+			local dt = RunService.RenderStepped:Wait()
+			if not parent.Visible then continue end
+			elapsed = (elapsed + dt) % period
+			local prog = elapsed / period
+			borderGrad.Offset = Vector2.new((prog * 2) - 1, 0)
+			for _, item in ipairs(stripes) do
+				local localP = (prog + item.phase) % 1
+				local xPos = -0.25 + (localP * 1.5)
+				item.frame.Position = UDim2.new(xPos, 0, 0.5, 0)
+				local pulse = 0.84 + 0.08 * math.sin(localP * math.pi * 2)
+				item.frame.BackgroundTransparency = math.clamp(pulse, 0.72, 0.94)
+			end
+		end
+		pcall(function() holder:Destroy() end)
+	end)
+end
+
 -- NOTIFIKASI KARTU KANAN ATAS
 ---------------------------------------------------------------------
 local KCOL = {
-	ok = Color3.fromRGB(215, 220, 230),
-	err = Color3.fromRGB(215, 220, 230),
-	warn = Color3.fromRGB(215, 220, 230),
-	info = Color3.fromRGB(215, 220, 230),
+	ok = Color3.fromRGB(88, 206, 134),
+	err = Color3.fromRGB(235, 88, 80),
+	warn = Color3.fromRGB(245, 184, 60),
+	info = Color3.fromRGB(92, 156, 255),
 }
 local function bar(parent, w, h, cx, cy, rot, col)
 	return N("Frame", {
@@ -835,9 +924,21 @@ local function bar(parent, w, h, cx, cy, rot, col)
 	}, parent)
 end
 local function drawIcon(parent, kind)
-	local col = Color3.fromRGB(215, 220, 230)
+	local col = KCOL[kind] or KCOL.info
 	local ic = N("Frame", { Size = UDim2.fromOffset(18, 18), Position = UDim2.fromOffset(0, 1), BackgroundTransparency = 1 }, parent)
-	bar(ic, 8, 2, 9, 9, 0, col)
+	if kind == "ok" then
+		bar(ic, 7, 2.5, 5.2, 11.2, 45, col)
+		bar(ic, 12.5, 2.5, 11.2, 8.6, -48, col)
+	elseif kind == "err" then
+		bar(ic, 14, 2.5, 9, 9, 45, col)
+		bar(ic, 14, 2.5, 9, 9, -45, col)
+	elseif kind == "warn" then
+		bar(ic, 2.6, 8.5, 9, 6.2, 0, col)
+		bar(ic, 2.6, 2.6, 9, 14.2, 0, col)
+	else
+		bar(ic, 2.6, 2.6, 9, 3.8, 0, col)
+		bar(ic, 2.6, 8.5, 9, 11.2, 0, col)
+	end
 	return ic
 end
 
@@ -878,7 +979,7 @@ function Hub.Notify(o)
 			BackgroundTransparency = 0, BorderSizePixel = 0, ClipsDescendants = true,
 		}, wrap)
 		corner(card, 14)
-		N("UIStroke", { Thickness = 1.2, Color = Color3.fromRGB(215, 220, 230), Transparency = 0.55 })
+		N("UIStroke", { Thickness = 1.2, Color = Color3.fromRGB(42, 46, 56), Transparency = 0 })
 		N("UIPadding", { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 10), PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8) }, card)
 		N("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, card)
 
@@ -909,7 +1010,7 @@ function Hub.Notify(o)
 			}, row)
 		end
 		local dur = o.dur or 4
-		local line = N("Frame", { Size = UDim2.new(1, 0, 0, 2), BackgroundColor3 = Color3.fromRGB(215, 220, 230), BorderSizePixel = 0, LayoutOrder = 99 }, card)
+		local line = N("Frame", { Size = UDim2.new(1, 0, 0, 2), BackgroundColor3 = KCOL[firstKind] or KCOL.info, BorderSizePixel = 0, LayoutOrder = 99 }, card)
 		TweenService:Create(line, TweenInfo.new(dur, Enum.EasingStyle.Linear), { Size = UDim2.new(0, 0, 0, 2) }):Play()
 		local t = { wrap = wrap, card = card, key = o.key }
 		activeToasts[#activeToasts + 1] = t
@@ -931,6 +1032,7 @@ local win = N("Frame", {
 }, gui)
 corner(win, 16)
 addGlassSheen(win, 16, 0.78, 0.94, 0.56)
+	addSlowGlowStripes(win, 16, 4, 11.0, 0.52)
 
 local winBgImg = N("ImageLabel", {
 	Name = "FullBg", Size = UDim2.fromScale(1, 1), Position = UDim2.fromScale(0, 0),
@@ -1048,7 +1150,27 @@ local function addTabIcon(parent, tabKey, col)
 		Size = UDim2.fromOffset(16, 16), Position = UDim2.new(0, 4, 0.5, -8),
 		BackgroundTransparency = 1, ZIndex = 4,
 	}, parent)
-	if tabKey == "Overview" then
+	if tabKey == "PkMalakTab" then -- lembar uang
+		bar(ic, 14, 1.5, 8, 4, 0, col) bar(ic, 14, 1.5, 8, 12, 0, col)
+		bar(ic, 1.5, 9, 1.5, 8, 0, col) bar(ic, 1.5, 9, 14.5, 8, 0, col)
+		bar(ic, 4, 4, 8, 8, 45, col)
+	elseif tabKey == "PkNegoTab" then -- panah tukar
+		bar(ic, 12, 1.5, 8, 5, 0, col) bar(ic, 5, 1.5, 12.2, 3.4, 40, col) bar(ic, 5, 1.5, 12.2, 6.6, -40, col)
+		bar(ic, 12, 1.5, 8, 11, 0, col) bar(ic, 5, 1.5, 3.8, 9.4, -40, col) bar(ic, 5, 1.5, 3.8, 12.6, 40, col)
+	elseif tabKey == "PkHelpTab" then -- tanda tambah
+		bar(ic, 13, 4, 8, 8, 0, col) bar(ic, 4, 13, 8, 8, 0, col)
+	elseif tabKey == "PkUpgradeTab" then -- panah naik ganda
+		for _, y in ipairs({ 5, 11 }) do bar(ic, 8, 2, 5.2, y, -40, col) bar(ic, 8, 2, 10.8, y, 40, col) end
+	elseif tabKey == "McRaceTab" then -- bendera balap
+		bar(ic, 1.5, 14, 3, 8, 0, col)
+		bar(ic, 4, 3, 6, 3.5, 0, col) bar(ic, 4, 3, 10, 6.5, 0, col) bar(ic, 4, 3, 14, 3.5, 0, col)
+		bar(ic, 4, 3, 6, 9.5, 0, col) bar(ic, 4, 3, 14, 9.5, 0, col)
+	elseif tabKey == "Social" then
+		bar(ic, 14, 1.5, 8, 3, 0, col) bar(ic, 14, 1.5, 8, 11.5, 0, col)
+		bar(ic, 1.5, 9, 1.5, 7.2, 0, col) bar(ic, 1.5, 9, 14.5, 7.2, 0, col)
+		bar(ic, 5, 1.5, 4.5, 13.5, -45, col)
+		bar(ic, 2, 2, 5, 7.2, 0, col) bar(ic, 2, 2, 8, 7.2, 0, col) bar(ic, 2, 2, 11, 7.2, 0, col)
+	elseif tabKey == "Overview" then
 		bar(ic, 5.5, 5.5, 4.8, 4.8, 0, col)
 		bar(ic, 5.5, 5.5, 11.2, 4.8, 0, col)
 		bar(ic, 5.5, 5.5, 4.8, 11.2, 0, col)
@@ -1396,7 +1518,7 @@ local function refreshView()
 	end
 
 	local sectionName = "Ringkasan"
-	if activeTab == "Mode" then sectionName = "Fitur & Mode"
+	if activeTab == "Mode" then sectionName = "Media Sosial"
 	elseif activeTab == "Gerak" then sectionName = "Gerak & Rintangan"
 	elseif activeTab == "Visual" then sectionName = "Visual & Kamera"
 	elseif activeTab == "Teleport" then sectionName = "Pemain & Teleport"
@@ -1407,6 +1529,7 @@ local function refreshView()
 	elseif activeTab == "CustomMoveTab" then sectionName = "Custom Speed / Jump / Gravity & Rec 50%"
 	elseif activeTab == "AutoSummitTab" then sectionName = "Kecepatan Auto Summit & Checkpoint"
 	end
+	sectionName = (Hub.TabNames and Hub.TabNames[activeTab]) or sectionName
 	pageTitleLbl.Text = "VERX HUB"
 	if pageSubLbl then pageSubLbl.Text = sectionName .. "  |  Verx Hub" end
 	if mapSubLbl then mapSubLbl.Text = CurrentMapName end
@@ -1429,7 +1552,7 @@ local function refreshView()
 	for tabKey, item in pairs(navButtons) do
 		local selected = (tabKey == activeTab)
 		local btn = item.btn
-		btn.Visible = hasVisibleContentInTab(tabKey, q)
+		btn.Visible = hasVisibleContentInTab(tabKey, q) and (not Hub.OnlyTabs or Hub.OnlyTabs[tabKey] == true)
 		local targetCol = selected and T.Text or T.Muted
 		btn.BackgroundColor3 = selected and T.SidebarActive or Color3.fromRGB(0, 0, 0)
 		btn.BackgroundTransparency = selected and 0.22 or 1
@@ -1456,6 +1579,7 @@ local function createTabButton(tabKey, label, order, iconKind)
 	local iconFrame = addTabIcon(b, iconKind or tabKey, T.Muted)
 	iconFrame.Position = UDim2.new(0, -17, 0.5, -8)
 	navButtons[tabKey] = { btn = b, icon = iconFrame, kind = tabKey }
+	addSlowGlowStripes(b, 9, 2, 8.5, 0.55)
 	track(b.MouseButton1Click:Connect(function()
 		activeTab = tabKey
 		refreshView()
@@ -1463,7 +1587,7 @@ local function createTabButton(tabKey, label, order, iconKind)
 end
 
 createTabButton("Overview", "Ringkasan", 1, "Overview")
-createTabButton("Mode", "Fitur & Mode", 2, "OneTap")
+createTabButton("Mode", "Media Sosial", 2, "Social")
 createTabButton("Gerak", "Gerak & Obby", 3, "Mount")
 createTabButton("Visual", "Visual & ESP", 4, "Visual")
 createTabButton("Teleport", "Pemain & TP", 5, "Teleport")
@@ -1495,6 +1619,7 @@ local function addToggle(tabName, title, desc, key, order, cb, mode)
 	}, body)
 	corner(row, 11)
 	addGlassSheen(row, 11, 0.78, 0.94, 0.70)
+	addSlowGlowStripes(row, 11, 3, 9.0, 0.62)
 	row:SetAttribute("Tab", tabName)
 	row:SetAttribute("SearchKey", title .. " " .. desc)
 	row:SetAttribute("Mode", mode or "All")
@@ -1526,6 +1651,14 @@ local function addToggle(tabName, title, desc, key, order, cb, mode)
 		knob.Position = on and UDim2.fromOffset(23, 3) or UDim2.fromOffset(3, 3)
 	end
 	render()
+	if key == "AutoCheckpoint" then
+		task.spawn(function()
+			while Hub.Running and sw.Parent do
+				render()
+				task.wait(0.3)
+			end
+		end)
+	end
 	track(sw.MouseButton1Click:Connect(function()
 		State[key] = not State[key]
 		render(); save()
@@ -1541,6 +1674,7 @@ local function addButton(tabName, order, text, mode)
 	}, body)
 	corner(b, 10)
 	addGlassSheen(b, 10, 0.76, 0.93, 0.68)
+	addSlowGlowStripes(b, 10, 2, 8.0, 0.58)
 	b:SetAttribute("Tab", tabName)
 	b:SetAttribute("SearchKey", text or "")
 	b:SetAttribute("Mode", mode or "All")
@@ -1568,6 +1702,7 @@ local function addSliderControl(tabName, title, minVal, maxVal, defaultVal, step
 	}, body)
 	corner(row, 10)
 	addGlassSheen(row, 10, 0.78, 0.94, 0.70)
+	addSlowGlowStripes(row, 10, 2, 9.5, 0.62)
 	row:SetAttribute("Tab", tabName)
 	row:SetAttribute("SearchKey", title .. " slider bar atur")
 	row:SetAttribute("Mode", mode or "All")
@@ -1906,7 +2041,7 @@ track(LP.CharacterAdded:Connect(function(ch)
 		track(hum.Died:Connect(function()
 			Hub.FocusedCombatTarget = nil
 			Hub.LockedCombatTarget = nil
-			if Hub.Running and State.AutoReplay then
+			if Hub.Running and State.AutoReplay and not Hub.SummitResetting then
 				task.wait(0.6)
 				pcall(clickReplayOrPlayAgain)
 				pcall(tpRespawn)
@@ -1923,73 +2058,141 @@ task.spawn(function()
 end)
 
 ---------------------------------------------------------------------
--- AUTO CHECKPOINT & SUMMIT (AUTO SCAN DINAMIS SESUAI MAP AKTIF, TANPA BATAS CP 29)
+-- AUTO CHECKPOINT & SUMMIT (AKURAT 100% SESUAI JUMLAH CP & SUMMIT ASLI MAP)
 ---------------------------------------------------------------------
 local MountRunner = { active = false, token = 0 }
 
-local CP_FOLDER_KEYWORDS = { "checkpoint", "checkpoints", "cp", "stages", "stage", "level", "levels", "obbys", "obby", "mount", "summit", "track", "course" }
+local CP_FOLDER_KEYWORDS = {
+	"checkpoint", "checkpoints", "cp", "stages", "stage",
+	"level", "levels", "obbys", "obby", "mount", "summit", "track", "course"
+}
+
+local NON_CP_WORDS = {
+	"union", "mesh", "decor", "decoration", "prop", "foliage", "tree", "pine",
+	"snow", "rock", "stone", "cliff", "wall", "bridge", "ladder", "rope",
+	"lobby", "shop", "store", "crate", "gift", "present", "light", "lamp", "grass", "path", "road"
+}
 
 local function extractPartPosAndCFrame(obj)
 	if not obj or not obj.Parent then return nil, nil end
-	if obj:IsA("BasePart") then return obj.Position, obj.CFrame
-	elseif obj:IsA("Attachment") then return obj.WorldPosition, obj.WorldCFrame
+	if obj:IsA("BasePart") then
+		return obj.Position, obj.CFrame
+	elseif obj:IsA("Attachment") then
+		return obj.WorldPosition, obj.WorldCFrame
 	elseif obj:IsA("Model") then
 		local okPivot, piv = pcall(function() return obj:GetPivot() end)
 		if okPivot and typeof(piv) == "CFrame" then return piv.Position, piv end
 		local bp = obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart", true)
 		if bp then return bp.Position, bp.CFrame end
-	else
-		local bp = obj:FindFirstChildWhichIsA("BasePart", true)
-		if bp then return bp.Position, bp.CFrame end
 	end
 	return nil, nil
 end
 
-local function extractOrderNumber(nameStr, ancNameStr)
-	local s = tostring(nameStr or "")
-	-- Prioritaskan angka setelah kata checkpoint / cp / stage / level / lv / pos / flag
-	local tagged = lower(s):match("(?:checkpoint|checkpoints|cp|stage|stages|level|levels|lv|pos|flag|beacon)[%s_%-:]*0*(%d+)")
-	if tagged then return tonumber(tagged) end
-	-- Jika nama part cuma angka (misal "1", "02", "18")
-	local pureNum = s:match("^%s*0*(%d+)%s*$")
-	if pureNum then return tonumber(pureNum) end
-	-- Jika nama parent/folder punya angka
-	if ancNameStr and tostring(ancNameStr) ~= "" then
-		local ancNum = lower(tostring(ancNameStr)):match("(?:checkpoint|checkpoints|cp|stage|stages|level|levels|lv)[%s_%-:]*0*(%d+)")
-		if ancNum then return tonumber(ancNum) end
+local function isNonCpNoise(nameStr)
+	local n = lower(nameStr or "")
+	if n == "" or n == "part" or n == "model" or n == "folder" then
+		return true
 	end
-	-- Fallback angka pertama jika memang bukan part generik tidak bernomor
-	local anyNum = s:match("0*(%d+)")
-	return tonumber(anyNum) or 999999
-end
-
-local function isSummitCandidate(fullName)
-	local n = lower(fullName)
-	for _, w in ipairs({ "summit", "puncak", "peak", "top", "finish", "end", "goal", "win", "trophy", "mahkota" }) do
-		if n:find(w, 1, true) then return true end
+	for _, w in ipairs(NON_CP_WORDS) do
+		if n == w or n:find("^" .. w .. "%d*$") or n:find("[%s_%-]" .. w .. "[%s_%-%d]*$") then
+			return true
+		end
 	end
 	return false
 end
 
-local function isCheckpointCandidate(obj, nameOnly, fullName, underCpFolder)
+local function extractExplicitCpNumber(nameStr, ancNameStr)
+	local s = tostring(nameStr or "")
+	local ls = lower(s)
+
+	-- 1. Angka eksplisit setelah kata checkpoint / cp / stage / level / lv / pos / flag
+	local tagged = ls:match("(?:checkpoint|checkpoints|cp|stage|stages|level|levels|lv|pos|flag|beacon)[%s_%-:]*0*(%d+)")
+	if tagged then return tonumber(tagged), true end
+
+	-- 2. Nama objek berupa angka murni (misal "1", "10", "13")
+	local pureNum = s:match("^%s*0*(%d+)%s*$")
+	if pureNum then return tonumber(pureNum), true end
+
+	-- 3. Jika parent/folder bernama CP/Stage/Checkpoint + angka (misal Folder "CP 10" -> Part "Spawn"/"Pad")
+	if ancNameStr and tostring(ancNameStr) ~= "" then
+		local lanc = lower(tostring(ancNameStr))
+		local ancTagged = lanc:match("(?:checkpoint|checkpoints|cp|stage|stages|level|levels|lv)[%s_%-:]*0*(%d+)")
+		if ancTagged and not isNonCpNoise(s) then return tonumber(ancTagged), true end
+		local ancPure = tostring(ancNameStr):match("^%s*0*(%d+)%s*$")
+		if ancPure and not isNonCpNoise(s) then return tonumber(ancPure), true end
+	end
+
+	return nil, false
+end
+
+local function isNearSpawnLobby(pos)
+	if typeof(pos) ~= "Vector3" then return false end
+	if RespawnCF and (pos - RespawnCF.Position).Magnitude < 65 then
+		return true
+	end
+	local sp = Workspace:FindFirstChildOfClass("SpawnLocation") or Workspace:FindFirstChild("SpawnLocation", true)
+	if sp and sp:IsA("BasePart") and (pos - sp.Position).Magnitude < 65 then
+		return true
+	end
+	return false
+end
+
+local function isSummitCandidate(fullName, nameOnly)
 	local n = lower(fullName)
 	local nOnly = lower(nameOnly)
-	if isSummitCandidate(fullName) then return false end
-	if obj:IsA("SpawnLocation") then return true end
-	-- Jika berada di bawah folder/model checkpoint/stage, ambil item yang punya angka atau penanda cp/stage
-	if underCpFolder then
-		if tostring(nameOnly or ""):match("%d+") then
+	if isNonCpNoise(nOnly) then return false end
+	if n:find("lobby", 1, true) or n:find("spawn", 1, true) or n:find("base", 1, true) or n:find("start", 1, true) then
+		return false
+	end
+	for _, w in ipairs({ "summit", "puncak", "peak", "finish", "trophy", "mahkota" }) do
+		if nOnly:find(w, 1, true) or n:find("/" .. w, 1, true) then
 			return true
 		end
-		for _, w in ipairs({ "checkpoint", "cp", "stage", "level", "pos", "check", "flag", "beacon", "way", "point", "camp" }) do
-			if nOnly:find(w, 1, true) then return true end
+	end
+	return false
+end
+
+local function isStrictCheckpointCandidate(obj, nameOnly, fullName, ancName, underExplicitCpFolder)
+	local nOnly = lower(nameOnly)
+	local lAnc = lower(ancName or "")
+
+	if isSummitCandidate(fullName, nameOnly) then return false end
+	if isNonCpNoise(nameOnly) then return false end
+	if obj:IsA("SpawnLocation") then return true end
+
+	if not (obj:IsA("BasePart") or obj:IsA("Attachment")) then
+		return false
+	end
+
+	if obj:IsA("BasePart") then
+		local sz = obj.Size
+		if math.max(sz.X, sz.Z) > 95 then
+			return false
+		end
+	end
+
+	local cpNum, hasExplicitNum = extractExplicitCpNumber(nameOnly, ancName)
+	if hasExplicitNum and cpNum and cpNum > 0 then
+		return true
+	end
+
+	if underExplicitCpFolder then
+		for _, kw in ipairs(CP_FOLDER_KEYWORDS) do
+			if lAnc == kw or lAnc:find(kw, 1, true) then
+				if nOnly:find("checkpoint", 1, true) or nOnly:find("^cp", 1) or nOnly:find("stage", 1, true) or nOnly:find("spawn", 1, true) or nOnly:find("pad", 1, true) or nOnly:find("flag", 1, true) then
+					return true
+				end
+			end
 		end
 		return false
 	end
-	-- Di luar folder checkpoint khusus: hanya ambil yang eksplisit bernama checkpoint/cp/stage/level/flag/beacon
-	for _, w in ipairs({ "checkpoint", "cp", "stage", "level", "check", "flag", "beacon" }) do
-		if n:find(w, 1, true) then return true end
+
+	for _, w in ipairs({ "checkpoint", "cp", "stage", "level" }) do
+		if nOnly:find(w, 1, true) and nOnly:match("%d+") then
+			return true
+		end
 	end
+
 	return false
 end
 
@@ -2015,22 +2218,6 @@ local function findCheckpointContainers()
 		end
 	end
 
-	-- Cek juga kontainer map/level yang membungkus folder/part checkpoint
-	for _, child in ipairs(Workspace:GetChildren()) do
-		if (child:IsA("Folder") or child:IsA("Model")) and not seen[child] then
-			for _, desc in ipairs(child:GetDescendants()) do
-				local dname = lower(desc.Name)
-				for _, kw in ipairs({ "checkpoint", "checkpoints", "cp", "stage", "stages", "level", "levels", "summit" }) do
-					if dname:find(kw, 1, true) then
-						addContainer(child)
-						break
-					end
-				end
-				if seen[child] then break end
-			end
-		end
-	end
-
 	return containers
 end
 
@@ -2038,18 +2225,42 @@ local function collectMountNodes()
 	local checkpoints, summits, seenPositions, seenOrders = {}, {}, {}, {}
 	local cpContainers = findCheckpointContainers()
 
-	local function pushUnique(bucket, obj, displayName, pos, cf, idxNum, isCpBucket)
+	local function pushCheckpointUnique(obj, displayName, pos, cf, idxNum)
 		if typeof(pos) ~= "Vector3" or typeof(cf) ~= "CFrame" then return end
 		if pos.Magnitude < 1 or pos.Magnitude > 50000 then return end
+		if idxNum and idxNum > 0 and idxNum < 999999 then
+			if seenOrders[idxNum] then return end
+		end
 		for _, prev in ipairs(seenPositions) do
 			if (prev - pos).Magnitude < 6 then return end
 		end
-		if isCpBucket and idxNum < 999999 then
-			if seenOrders[idxNum] then return end
+		if idxNum and idxNum > 0 and idxNum < 999999 then
 			seenOrders[idxNum] = true
 		end
 		table.insert(seenPositions, pos)
-		table.insert(bucket, { obj = obj, name = displayName, pos = pos, cf = cf, order = idxNum })
+		table.insert(checkpoints, {
+			obj = obj,
+			name = displayName,
+			pos = pos,
+			cf = cf,
+			order = idxNum or 999999,
+		})
+	end
+
+	local function pushSummitUnique(obj, displayName, pos, cf, idxNum)
+		if typeof(pos) ~= "Vector3" or typeof(cf) ~= "CFrame" then return end
+		if pos.Magnitude < 1 or pos.Magnitude > 50000 then return end
+		for _, prev in ipairs(seenPositions) do
+			if (prev - pos).Magnitude < 8 then return end
+		end
+		table.insert(seenPositions, pos)
+		table.insert(summits, {
+			obj = obj,
+			name = displayName,
+			pos = pos,
+			cf = cf,
+			order = idxNum or 999999,
+		})
 	end
 
 	local scanRoots = (#cpContainers > 0) and cpContainers or { Workspace }
@@ -2058,30 +2269,23 @@ local function collectMountNodes()
 	for _, rootObj in ipairs(scanRoots) do
 		for _, d in ipairs(rootObj:GetDescendants()) do
 			if not inPlayerChar(d) and not inCharacter(d) and not (gui and d:IsDescendantOf(gui)) then
-				if d:IsA("BasePart") or d:IsA("SpawnLocation") or d:IsA("Attachment") or d:IsA("Model") then
+				if d:IsA("BasePart") or d:IsA("SpawnLocation") or d:IsA("Attachment") then
 					local rawName = tostring(d.Name or "")
 					local anc = d.Parent
 					local ancName = (anc and anc ~= Workspace and anc ~= Workspace:FindFirstChild("Terrain")) and tostring(anc.Name) or ""
 					local fullName = (ancName ~= "") and (ancName .. "/" .. rawName) or rawName
-					local labelName = (rawName ~= "" and lower(rawName) ~= "part" and lower(rawName) ~= "model") and rawName
-						or ((ancName ~= "") and (ancName .. " (" .. rawName .. ")") or rawName)
+					local labelName = (rawName ~= "") and rawName or ancName
 
-					local isDirectCpFolder = false
-					if ancName ~= "" then
-						for _, kw in ipairs(CP_FOLDER_KEYWORDS) do
-							if lower(ancName):find(kw, 1, true) then
-								isDirectCpFolder = true
-								break
-							end
+					if isSummitCandidate(fullName, rawName) then
+						local pos, cf = extractPartPosAndCFrame(d)
+						if pos and not isNearSpawnLobby(pos) then
+							local cpNum = extractExplicitCpNumber(rawName, ancName)
+							pushSummitUnique(d, labelName, pos, cf, cpNum or 999999)
 						end
-					end
-
-					if isSummitCandidate(fullName) then
+					elseif isStrictCheckpointCandidate(d, rawName, fullName, ancName, underExplicitCpFolder) then
 						local pos, cf = extractPartPosAndCFrame(d)
-						pushUnique(summits, d, labelName, pos, cf, extractOrderNumber(rawName, ancName), false)
-					elseif isCheckpointCandidate(d, rawName, fullName, underExplicitCpFolder or isDirectCpFolder) then
-						local pos, cf = extractPartPosAndCFrame(d)
-						pushUnique(checkpoints, d, labelName, pos, cf, extractOrderNumber(rawName, ancName), true)
+						local cpNum = extractExplicitCpNumber(rawName, ancName)
+						pushCheckpointUnique(d, labelName, pos, cf, cpNum or 999999)
 					end
 				end
 			end
@@ -2093,10 +2297,14 @@ local function collectMountNodes()
 		if math.abs(a.pos.Y - b.pos.Y) > 6 then return a.pos.Y < b.pos.Y end
 		return a.name < b.name
 	end)
+
 	table.sort(summits, function(a, b)
-		if a.order ~= b.order then return a.order < b.order end
-		return a.pos.Y > b.pos.Y
+		if math.abs(a.pos.Y - b.pos.Y) > 10 then
+			return a.pos.Y > b.pos.Y
+		end
+		return a.order < b.order
 	end)
+
 	return checkpoints, summits
 end
 
@@ -2110,7 +2318,7 @@ local function preloadAreaAround(pos)
 end
 
 local function moveSafelyToTarget(node)
-	if not node or not node.cf then return end
+	if not node or not node.cf then return false end
 	local safeCF = node.cf + Vector3.new(0, 3.5, 0)
 	if State.AntiReconnect then
 		preloadAreaAround(node.pos or safeCF.Position)
@@ -2141,6 +2349,24 @@ local function moveSafelyToTarget(node)
 		task.wait(0.05)
 		pcall(firetouchinterest, r, node.obj, 1)
 	end
+	task.wait(0.12)
+	local rAfter = rootOf(LP)
+	if rAfter and node.pos then
+		local distNow = (rAfter.Position - node.pos).Magnitude
+		if distNow > 22 then
+			pcall(function()
+				if LP.Character then
+					LP.Character:PivotTo(safeCF)
+				else
+					rAfter.CFrame = safeCF
+				end
+			end)
+			task.wait(0.1)
+			rAfter = rootOf(LP)
+		end
+		return rAfter and ((rAfter.Position - node.pos).Magnitude <= 30) or false
+	end
+	return true
 end
 
 local function getSummitDelaySeconds()
@@ -2180,16 +2406,18 @@ end
 local function isAvatarAtSummit(summitNode)
 	local r = rootOf(LP)
 	if not r then return false end
-	if summitNode and typeof(summitNode.pos) == "Vector3" then
-		if (r.Position - summitNode.pos).Magnitude <= 35 then
-			return true
-		end
+
+	if isNearSpawnLobby(r.Position) then
+		return false
 	end
-	local _, summits = collectMountNodes()
-	for _, s in ipairs(summits or {}) do
-		if s and typeof(s.pos) == "Vector3" and (r.Position - s.pos).Magnitude <= 35 then
-			return true
-		end
+
+	local target = summitNode
+	if not target then
+		local _, summits = collectMountNodes()
+		target = summits and summits[1] or nil
+	end
+	if target and typeof(target.pos) == "Vector3" then
+		return (r.Position - target.pos).Magnitude <= 35
 	end
 	return false
 end
@@ -2217,7 +2445,6 @@ local function startAutoCheckpointSequence()
 	if MountRunner.active then return end
 	MountRunner.active = true
 	task.spawn(function()
-		local highestOrderReached = 0
 		local visitedSignatures = {}
 		local lastScannedKey = ""
 
@@ -2241,7 +2468,7 @@ local function startAutoCheckpointSequence()
 					dur = 3.2,
 					lines = {
 						{ "info", "Scan otomatis map: " .. rangeTxt .. " & " .. tostring(totalSummit) .. " Summit" },
-						{ "ok", "Menyesuaikan jumlah & urutan CP di map saat ini" },
+						{ "ok", "Jumlah CP akurat sesuai map aktif" },
 					},
 				})
 			end
@@ -2251,45 +2478,35 @@ local function startAutoCheckpointSequence()
 				task.wait(3); continue
 			end
 
-			local stepIndex = 0
+			local completedCount = 0
 			for idx, cp in ipairs(checkpoints) do
 				if not Hub.Running or not State.AutoCheckpoint or MountRunner.token ~= myToken then break end
 
-				local cpOrder = tonumber(cp.order) or idx
 				local sig = makeNodeSignature(cp)
-
-				if visitedSignatures[sig] or (cpOrder < highestOrderReached) then
+				if visitedSignatures[sig] then
 					continue
-				end
-
-				stepIndex += 1
-				visitedSignatures[sig] = true
-				if cpOrder > highestOrderReached then
-					highestOrderReached = cpOrder
 				end
 
 				local curPos, curCF = extractPartPosAndCFrame(cp.obj)
 				if curPos and curCF then cp.pos, cp.cf = curPos, curCF end
 
-				moveSafelyToTarget(cp)
-				task.wait(0.12)
-				local rNow = rootOf(LP)
-				if rNow and cp.cf and (rNow.Position - cp.pos).Magnitude > 18 then
-					moveSafelyToTarget(cp)
+				local arrived = moveSafelyToTarget(cp)
+				if arrived then
+					completedCount += 1
+					visitedSignatures[sig] = true
 				end
 
 				local delaySec = getSummitDelaySeconds()
-				local displayCpNum = (cpOrder < 999999) and cpOrder or stepIndex
-				local totalDisplayCp = math.max(totalCp, maxCpNum)
-				local statusStr = "CP " .. tostring(displayCpNum) .. " / " .. tostring(totalDisplayCp) .. " (" .. tostring(cp.name) .. ") | Jeda: " .. tostring(delaySec) .. "s"
+				local displayCpNum = (cp.order and cp.order < 999999) and cp.order or (completedCount > 0 and completedCount or idx)
+				local statusStr = "CP " .. tostring(displayCpNum) .. " / " .. tostring(totalCp) .. " (" .. tostring(cp.name) .. ") | Jeda: " .. tostring(delaySec) .. "s"
 				setStatus(statusStr)
 
 				Notify({
-					title = "Checkpoint " .. tostring(displayCpNum) .. " / " .. tostring(totalDisplayCp),
+					title = "Checkpoint " .. tostring(displayCpNum) .. " / " .. tostring(totalCp),
 					key = "verx_cp_step",
 					dur = 2.6,
 					lines = {
-						{ "ok", "Menuju & melewati: " .. tostring(cp.name) },
+						{ arrived and "ok" or "warn", (arrived and "Tiba di: " or "Mencoba ke: ") .. tostring(cp.name) },
 						{ "info", "Auto scan map aktif • Jeda: " .. tostring(delaySec) .. "s" },
 					},
 				})
@@ -2323,10 +2540,9 @@ local function startAutoCheckpointSequence()
 						break
 					end
 				end
-				highestOrderReached = 0
 				table.clear(visitedSignatures)
 				lastScannedKey = ""
-				end
+			end
 
 			task.wait(math.min(2, getSummitDelaySeconds()))
 		end
@@ -3207,33 +3423,7 @@ do
 		Hub.btnLangId.BackgroundColor3 = (not isEn) and T.Ok or T.Card
 	end
 	track(Hub.btnLangEn.MouseButton1Click:Connect(function()
-		State.Language = "en"; save(); 
-do
-	task.spawn(function()
-		while Hub.Running do
-			task.wait(0.5)
-			if State.AutoCheckpoint or State.TeleportPlayerToMe or State.WallStick then
-				if alive(LP) and isAvatarAtSummit(nil) then
-					disableAllMountFeatures("Avatar di summit/puncak - Fitur mount mati otomatis")
-					Notify({
-						title = "Summit Tercapai",
-						key = "verx_summit_auto_off",
-						dur = 3.5,
-						lines = {
-							{ "info", "Avatar terdeteksi di puncak/summit" },
-							{ "ok", "Semua fitur terkait map mount dimatikan otomatis" },
-						},
-					})
-				end
-			end
-			if State.AutoCheckpoint then
-				enableAutoSummitProtections()
-			end
-		end
-	end)
-end
-
-applyLanguageToUI(win); Hub.updateLangButtons()
+		State.Language = "en"; save(); applyLanguageToUI(win); Hub.updateLangButtons()
 		Notify({ title = "Language", key = "lang_sw", dur = 2.5, lines = { { "ok", "Language set to English (EN)" } } })
 	end))
 	track(Hub.btnLangId.MouseButton1Click:Connect(function()
@@ -3665,682 +3855,3197 @@ do
 	corner(Hub.Ava.card, 11); addGlassSheen(Hub.Ava.card, 11, 0.76, 0.93, 0.68)
 	Hub.Ava.card:SetAttribute("Tab", "AvaPreview"); Hub.Ava.card:SetAttribute("SearchKey", "roblox player preview ava profil username join date robux pemain"); Hub.Ava.card:SetAttribute("Mode", "All")
 	Hub.Ava.previewed = getSelectedPlayer() or LP
-	Hub.Ava.thumb = N("ImageLabel", { Size = UDim2.fromOffset(78, 78), Position = UDim2.fromOffset(10, 10), BackgroundColor3 = T.SidebarActive, BackgroundTransparency = 0.15, Image = buildThumbUrl(Hub.Ava.previewed.UserId, Hub.Ava.previewViewMode), ScaleType = Enum.ScaleType.Crop, ZIndex = 5 }, Hub.Ava.card)
+	Hub.Ava.thumb = N("ImageLabel", { Size = UDim2.fromOffset(78, 78), Position = UDim2.fromOffset(10, 10), BackgroundColor3 = T.SidebarActive, BackgroundTransparency = 0.15, Image = buildThumbUrl((Hub.Ava.previewed and Hub.Ava.previewed.UserId) or LP.UserId, Hub.Ava.previewViewMode), ScaleType = Enum.ScaleType.Crop, ZIndex = 5 }, Hub.Ava.card)
 	corner(Hub.Ava.thumb, 10); N("UIStroke", { Thickness = 1, Color = T.Accent, Transparency = 0.45 }, Hub.Ava.thumb)
-	Hub.Ava.infoLbl = N("TextLabel", { Size = UDim2.new(1, -100, 0, 82), Position = UDim2.fromOffset(94, 8), BackgroundTransparency = 1, Text = "Memuat profil player...", Font = Enum.Font.Gotham, TextSize = 10, TextColor3 = T.Text, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, ZIndex = 5 }, Hub.Ava.card)
-	Hub.Ava.modeBtn = N("TextButton", { Size = UDim2.new(0.5, -14, 0, 22), Position = UDim2.fromOffset(10, 94), BackgroundColor3 = T.SidebarActive, Text = "View: Full / Bust / Headshot", Font = Enum.Font.GothamBold, TextSize = 9, TextColor3 = T.Text, ZIndex = 5 }, Hub.Ava.card)
-	corner(Hub.Ava.modeBtn, 6)
-	Hub.Ava.refreshBtn = N("TextButton", { Size = UDim2.new(0.5, -14, 0, 22), Position = UDim2.new(0.5, 4, 0, 94), BackgroundColor3 = T.SidebarActive, Text = "Hitung Ulang Robux Player", Font = Enum.Font.GothamBold, TextSize = 9, TextColor3 = T.Text, ZIndex = 5 }, Hub.Ava.card)
-	corner(Hub.Ava.refreshBtn, 6)
-	Hub.Ava.scroll = N("ScrollingFrame", { Size = UDim2.new(1, -20, 0, 102), Position = UDim2.fromOffset(10, 122), BackgroundColor3 = T.Sidebar, BackgroundTransparency = 0.35, BorderSizePixel = 0, ScrollBarThickness = 2, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y, ZIndex = 5 }, Hub.Ava.card)
-	corner(Hub.Ava.scroll, 8); N("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }, Hub.Ava.scroll)
-
-	local function renderPlayerPreviewInfo(target)
-		local robuxVal, itemCnt = estimateCharacterRobux(target.Character, target.UserId)
-		local dispName = (target.DisplayName and target.DisplayName ~= "") and target.DisplayName or target.Name
-		local robuxPart = (itemCnt > 0) and (tostring(robuxVal) .. " R$ (" .. tostring(itemCnt) .. " item)") or "0 R$ / Gratis / Tidak terdeteksi"
-		Hub.Ava.infoLbl.Text = table.concat({ "Profil: " .. tostring(dispName), "Username: @" .. tostring(target.Name) .. " (ID: " .. tostring(target.UserId) .. ")", formatJoinInfo(target.AccountAge), "Est. Price / Robux: " .. robuxPart }, "\n")
-	end
-
-	local function updateSelectedPlayerPreview(plr)
-		local target = plr or getSelectedPlayer() or LP
-		Hub.Ava.previewed = target
-		State.SelectedPlayerName = (target ~= LP) and target.Name or State.SelectedPlayerName
-		Hub.Ava.thumb.Image = buildThumbUrl(target.UserId, Hub.Ava.previewViewMode)
-		renderPlayerPreviewInfo(target)
-	end
-
-	local function rebuildPlayerPreviewList()
-		for _, c in ipairs(Hub.Ava.scroll:GetChildren()) do if c:IsA("Frame") or c:IsA("TextLabel") then c:Destroy() end end
-		local list = {}; for _, p in ipairs(Players:GetPlayers()) do if p ~= LP then table.insert(list, p) end end
-		sortByDistance(list)
-		if #list == 0 then
-			N("TextLabel", { Size = UDim2.new(1, -8, 0, 26), BackgroundTransparency = 1, Text = "Tidak ada pemain lain di server saat ini.", Font = Enum.Font.Gotham, TextSize = 9, TextColor3 = T.Muted, TextXAlignment = Enum.TextXAlignment.Center, LayoutOrder = 1, ZIndex = 6 }, Hub.Ava.scroll)
-			return
-		end
-		for i, p in ipairs(list) do
-			local row = N("Frame", { Size = UDim2.new(1, -4, 0, 30), BackgroundColor3 = T.Card, BackgroundTransparency = 0.25, LayoutOrder = i, ZIndex = 6 }, Hub.Ava.scroll)
-			corner(row, 6)
-			local av = N("ImageLabel", { Size = UDim2.fromOffset(22, 22), Position = UDim2.fromOffset(4, 4), BackgroundColor3 = T.SidebarActive, Image = buildThumbUrl(p.UserId, "headshot"), ScaleType = Enum.ScaleType.Crop, ZIndex = 7 }, row)
-			corner(av, 99)
-			local disp = (p.DisplayName and p.DisplayName ~= "") and p.DisplayName or p.Name
-			N("TextLabel", { Size = UDim2.new(1, -92, 1, 0), Position = UDim2.fromOffset(30, 0), BackgroundTransparency = 1, Text = "@" .. tostring(p.Name) .. " (" .. tostring(disp) .. ")", Font = Enum.Font.GothamMedium, TextSize = 9, TextColor3 = T.Text, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 7 }, row)
-			local prevBtn = N("TextButton", { Size = UDim2.fromOffset(58, 20), Position = UDim2.new(1, -62, 0.5, -10), BackgroundColor3 = T.SidebarActive, Text = "Preview", Font = Enum.Font.GothamBold, TextSize = 9, TextColor3 = T.Text, ZIndex = 7 }, row)
-			corner(prevBtn, 5)
-			track(prevBtn.MouseButton1Click:Connect(function() updateSelectedPlayerPreview(p) end))
-		end
-	end
-
-	track(Hub.Ava.modeBtn.MouseButton1Click:Connect(function()
-		Hub.Ava.previewViewMode = (Hub.Ava.previewViewMode == "avatar") and "bust" or ((Hub.Ava.previewViewMode == "bust") and "headshot" or "avatar")
-		updateSelectedPlayerPreview(Hub.Ava.previewed)
-	end))
-	track(Hub.Ava.refreshBtn.MouseButton1Click:Connect(function()
-		table.clear(Hub.Ava.priceCache)
-		if Hub.Ava.refreshAvaPreview then Hub.Ava.refreshAvaPreview() end
-		updateSelectedPlayerPreview(Hub.Ava.previewed); rebuildPlayerPreviewList()
-	end))
-	rebuildPlayerPreviewList()
-	track(Players.PlayerAdded:Connect(function() if Hub.Running then task.defer(rebuildPlayerPreviewList) end end))
-	track(Players.PlayerRemoving:Connect(function(rem)
-		if Hub.Running then
-			if rem == Hub.Ava.previewed then updateSelectedPlayerPreview(getSelectedPlayer() or LP) end
-			task.defer(rebuildPlayerPreviewList)
-		end
-	end))
-	task.spawn(function()
-		task.wait(0.5)
-		if Hub.Running then
-			if Hub.Ava.refreshAvaPreview then pcall(Hub.Ava.refreshAvaPreview) end
-			pcall(function() updateSelectedPlayerPreview(getSelectedPlayer() or LP) end)
-		end
-	end)
-end
-
-track(LP.Idled:Connect(function()
-	if not State.AntiAFK or not VIM then return end
-	pcall(function()
-		VIM:SendMouseButtonEvent(0, 0, 1, true, game, 0)
-		task.wait(0.05)
-		VIM:SendMouseButtonEvent(0, 0, 1, false, game, 0)
-	end)
-end))
-
--- ESP & Loop Utama (dipecah kecil)
-Hub.espHolder = N("Frame", { Name = "VerxEnemyESP", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 50 }, gui)
-Hub.espEntries = {}
-
-function Hub.ensureESP(key, displayName)
-	if Hub.espEntries[key] then Hub.espEntries[key].nameLbl.Text = displayName; return Hub.espEntries[key] end
-	local bCol = Color3.fromRGB(242, 112, 96)
-	local f = N("Frame", { Name = tostring(key) .. "_CharESP", BackgroundTransparency = 1, Visible = false, ZIndex = 20 }, Hub.espHolder)
-	local nameLbl = N("TextLabel", { Size = UDim2.new(1, 60, 0, 15), AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 0, -4), BackgroundTransparency = 1, Text = displayName, Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = bCol, ZIndex = 22 }, f)
-	local hpBg = N("Frame", { Size = UDim2.fromOffset(3, 1), Position = UDim2.fromOffset(-8, 0), BackgroundColor3 = Color3.fromRGB(22, 24, 30), BorderSizePixel = 0, ZIndex = 21 }, f)
-	local hpFill = N("Frame", { Size = UDim2.fromScale(1, 1), AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1), BackgroundColor3 = bCol, BorderSizePixel = 0, ZIndex = 22 }, hpBg)
-	local hpNumLbl = N("TextLabel", { Size = UDim2.fromOffset(28, 14), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.fromOffset(-12, 0), BackgroundTransparency = 1, Text = "100", Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = Color3.fromRGB(242, 246, 255), TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 22 }, f)
-	local locGroup = N("Frame", { Name = tostring(key) .. "_LocESP", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false, ZIndex = 20 }, Hub.espHolder)
-	local distLbl = N("TextLabel", { Size = UDim2.fromOffset(70, 15), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.fromOffset(0, 0), BackgroundTransparency = 1, Text = "0m", Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = Color3.fromRGB(242, 246, 255), ZIndex = 22 }, locGroup)
-	local tracer = N("Frame", { Size = UDim2.fromOffset(2, 10), AnchorPoint = Vector2.new(0.5, 0), BackgroundColor3 = bCol, BorderSizePixel = 0, Visible = false, ZIndex = 20 }, locGroup)
-	local entry = { frame = f, nameLbl = nameLbl, hpBg = hpBg, hpFill = hpFill, hpNumLbl = hpNumLbl, locGroup = locGroup, distLbl = distLbl, tracer = tracer, seen = true }
-	Hub.espEntries[key] = entry
-	return entry
+	Hub.Ava.infoLbl = N("TextLabel", { Size = UDim2.new(1, -100, 0, 82), Position = UDim2.fromOffset(94, 8), BackgroundTransparency = 1, Text = "Memuat preview pemain...", Font = Enum.Font.Gotham, TextSize = 10, TextColor3 = T.Text, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, ZIndex = 5 }, Hub.Ava.card)
+	Hub.Ava.btnAvatar = N("TextButton", { Size = UDim2.new(0.5, -13, 0, 22), Position = UDim2.fromOffset(10, 94), BackgroundColor3 = T.SidebarActive, Text = "Preview: Avatar Full", Font = Enum.Font.GothamBold, TextSize = 9, TextColor3 = T.Text, ZIndex = 5 }, Hub.Ava.card)
+	corner(Hub.Ava.btnAvatar, 6)
+	Hub.Ava.btnBust = N("TextButton", { Size = UDim2.new(0.5, -13, 0, 22), Position = UDim2.new(0.5, 3, 0, 94), BackgroundColor3 = T.Card, Text = "Preview: Bust / Head", Font = Enum.Font.GothamBold, TextSize = 9, TextColor3 = T.Muted, ZIndex = 5 }, Hub.Ava.card)
+	corner(Hub.Ava.btnBust, 6)
+	Hub.Ava.btnSyncSelected = N("TextButton", { Size = UDim2.new(1, -20, 0, 22), Position = UDim2.fromOffset(10, 120), BackgroundColor3 = T.SidebarActive, Text = "Pilih Player Terdekat / Target Aktif", Font = Enum.Font.GothamBold, TextSize = 9, TextColor3 = T.Text, ZIndex = 5 }, Hub.Ava.card)
+	corner(Hub.Ava.btnSyncSelected, 6)
+	Hub.Ava.listScroll = N("ScrollingFrame", { Size = UDim2.new(1, -20, 0, 76), Position = UDim2.fromOffset(10, 146), BackgroundColor3 = T.Sidebar, BackgroundTransparency = 0.3, BorderSizePixel = 0, ScrollBarThickness = 2, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y, ZIndex = 5 }, Hub.Ava.card)
+	corner(Hub.Ava.listScroll, 7); N("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }, Hub.Ava.listScroll)
 end
 
 do
-	track(RunService.RenderStepped:Connect(function()
-		if not Hub.Running or not State.EnemyESP then
-			for _, entry in pairs(Hub.espEntries) do entry.frame.Visible = false; entry.locGroup.Visible = false; entry.tracer.Visible = false end
-			return
-		end
-		local cam = Workspace.CurrentCamera
-		if not cam then return end
-		for _, entry in pairs(Hub.espEntries) do entry.seen = false end
+	local function refreshPlayerPreview(plr)
+		local target = plr or Hub.Ava.previewed or getSelectedPlayer() or LP
+		Hub.Ava.previewed = target
+		local uid = tonumber(target.UserId) or LP.UserId
+		local uname = tostring(target.Name or "Unknown")
+		local dname = (target.DisplayName and target.DisplayName ~= "" and tostring(target.DisplayName)) or uname
+		local ageDays = tonumber(target.AccountAge) or 0
+		local totalRobux, itemCount = estimateCharacterRobux(target.Character, uid)
+		local priceStr = (itemCount > 0) and (tostring(totalRobux) .. " R$ (" .. tostring(itemCount) .. " item)") or "0 R$ / Gratis / Tidak terdeteksi"
+		Hub.Ava.thumb.Image = buildThumbUrl(uid, Hub.Ava.previewViewMode)
+		Hub.Ava.infoLbl.Text = table.concat({ "Profil: " .. dname, "Username: @" .. uname .. " (ID: " .. tostring(uid) .. ")", formatJoinInfo(ageDays), "Est. Price / Robux: " .. priceStr }, "\n")
+	end
+	Hub.Ava.refreshPlayerPreview = refreshPlayerPreview
+
+	local function rebuildPreviewPlayerList()
+		for _, c in ipairs(Hub.Ava.listScroll:GetChildren()) do if c:IsA("TextButton") then c:Destroy() end end
+		local idx = 0
 		for _, p in ipairs(Players:GetPlayers()) do
-			if p ~= LP and p.Character and not isDown(p) then
-				local tr, h = rootOf(p), humOf(p)
-				if tr then
-					local entry = Hub.ensureESP(p, p.DisplayName ~= "" and p.DisplayName or p.Name)
-					entry.seen = true
-					local pos, onScreen = cam:WorldToViewportPoint(tr.Position)
-					if onScreen and pos.Z > 0 then
-						local hBox = math.clamp(1200 / math.max(pos.Z, 4), 28, 190)
-						local w = math.clamp(hBox * 0.64, 20, 128)
-						entry.frame.Size = UDim2.fromOffset(w, hBox)
-						entry.frame.Position = UDim2.fromOffset(pos.X - w / 2, pos.Y - hBox / 2)
-						entry.frame.Visible = true
-						entry.hpNumLbl.Text = tostring(h and math.max(0, math.floor(h.Health + 0.5)) or 100)
-						entry.locGroup.Visible = true
-						entry.distLbl.Text = tostring(metersTo(tr.Position)) .. "m"
-						entry.distLbl.Position = UDim2.fromOffset(pos.X, pos.Y + hBox / 2 + 4)
-					else
-						entry.frame.Visible = false; entry.locGroup.Visible = false
-					end
+			if p ~= LP then
+				idx += 1
+				local active = (Hub.Ava.previewed == p)
+				local b = N("TextButton", { Size = UDim2.new(1, -4, 0, 22), BackgroundColor3 = active and T.SidebarActive or T.Card, Text = "  " .. tostring(p.DisplayName) .. " (@" .. tostring(p.Name) .. ")", Font = Enum.Font.GothamBold, TextSize = 9, TextColor3 = active and T.Ok or T.Text, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, LayoutOrder = idx, ZIndex = 6 }, Hub.Ava.listScroll)
+				corner(b, 5)
+				track(b.MouseButton1Click:Connect(function()
+					State.SelectedPlayerName = p.Name; if targetInput then targetInput.Text = p.Name end; save()
+					refreshPlayerPreview(p); rebuildPreviewPlayerList()
+				end))
+			end
+		end
+		if idx == 0 then
+			local selfBtn = N("TextButton", { Size = UDim2.new(1, -4, 0, 22), BackgroundColor3 = T.SidebarActive, Text = "  " .. tostring(LP.DisplayName) .. " (@" .. tostring(LP.Name) .. ") [Anda]", Font = Enum.Font.GothamBold, TextSize = 9, TextColor3 = T.Ok, TextXAlignment = Enum.TextXAlignment.Left, LayoutOrder = 1, ZIndex = 6 }, Hub.Ava.listScroll)
+			corner(selfBtn, 5); track(selfBtn.MouseButton1Click:Connect(function() refreshPlayerPreview(LP) end))
+		end
+	end
+	Hub.Ava.rebuildPreviewPlayerList = rebuildPreviewPlayerList
+
+	track(Hub.Ava.btnAvatar.MouseButton1Click:Connect(function()
+		Hub.Ava.previewViewMode = "avatar"; Hub.Ava.btnAvatar.BackgroundColor3 = T.SidebarActive; Hub.Ava.btnAvatar.TextColor3 = T.Text
+		Hub.Ava.btnBust.BackgroundColor3 = T.Card; Hub.Ava.btnBust.TextColor3 = T.Muted; refreshPlayerPreview()
+	end))
+	track(Hub.Ava.btnBust.MouseButton1Click:Connect(function()
+		Hub.Ava.previewViewMode = (Hub.Ava.previewViewMode == "bust") and "headshot" or "bust"
+		Hub.Ava.btnBust.Text = (Hub.Ava.previewViewMode == "bust") and "Preview: Bust" or "Preview: Headshot"
+		Hub.Ava.btnBust.BackgroundColor3 = T.SidebarActive; Hub.Ava.btnBust.TextColor3 = T.Text
+		Hub.Ava.btnAvatar.BackgroundColor3 = T.Card; Hub.Ava.btnAvatar.TextColor3 = T.Muted; refreshPlayerPreview()
+	end))
+	track(Hub.Ava.btnSyncSelected.MouseButton1Click:Connect(function()
+		local nearest, bestDist = nil, math.huge
+		local myR = rootOf(LP)
+		if myR then
+			for _, p in ipairs(Players:GetPlayers()) do
+				if p ~= LP and alive(p) then
+					local pr = rootOf(p)
+					if pr then local d = (pr.Position - myR.Position).Magnitude; if d < bestDist then bestDist = d; nearest = p end end
 				end
 			end
 		end
-		for _, entry in pairs(Hub.espEntries) do
-			if not entry.seen then entry.frame.Visible = false; entry.locGroup.Visible = false; entry.tracer.Visible = false end
+		local chosen = nearest or getSelectedPlayer() or LP
+		if chosen and chosen ~= LP then State.SelectedPlayerName = chosen.Name; if targetInput then targetInput.Text = chosen.Name end; save() end
+		refreshPlayerPreview(chosen); rebuildPreviewPlayerList()
+	end))
+	rebuildPreviewPlayerList(); refreshPlayerPreview(Hub.Ava.previewed)
+	track(Players.PlayerAdded:Connect(function() if Hub.Running then task.defer(rebuildPreviewPlayerList) end end))
+	track(Players.PlayerRemoving:Connect(function(rem)
+		if Hub.Running then
+			if Hub.Ava.previewed == rem then Hub.Ava.previewed = getSelectedPlayer() or LP; refreshPlayerPreview(Hub.Ava.previewed) end
+			task.defer(rebuildPreviewPlayerList)
 		end
 	end))
 end
-
-Hub.flyBV, Hub.flyBG, Hub.flyActiveState = nil, nil, false
-function Hub.keepArmsDownWhileFlying(ch)
-	if not ch then return end
-	local hum = ch:FindFirstChildOfClass("Humanoid")
-	local animator = hum and hum:FindFirstChildOfClass("Animator")
-	if animator then
-		for _, tr in ipairs(animator:GetPlayingAnimationTracks()) do pcall(function() tr:Stop(0) end) end
-	end
-	for _, m in ipairs(ch:GetDescendants()) do
-		if m:IsA("Motor6D") and (m.Name == "RightShoulder" or m.Name == "LeftShoulder" or m.Name == "Right Shoulder" or m.Name == "Left Shoulder") then
-			pcall(function() m.Transform = CFrame.new() end)
-		end
-	end
-end
-
-function Hub.stopFly()
-	if Hub.flyBV then pcall(function() Hub.flyBV:Destroy() end); Hub.flyBV = nil end
-	if Hub.flyBG then pcall(function() Hub.flyBG:Destroy() end); Hub.flyBG = nil end
-	if Hub.flyActiveState then
-		Hub.flyActiveState = false
-		local hum, r = humOf(LP), rootOf(LP)
-		if hum then pcall(function() hum.PlatformStand = false; hum.AutoRotate = true; hum:ChangeState(Enum.HumanoidStateType.GettingUp) end) end
-		if r then pcall(function() r.AssemblyLinearVelocity = Vector3.zero; r.AssemblyAngularVelocity = Vector3.zero end) end
-	end
-end
-
-do
-	track(RunService.RenderStepped:Connect(function(dt)
-		if not Hub.Running or not State.Fly then
-			if Hub.flyBV or Hub.flyBG or Hub.flyActiveState then Hub.stopFly() end
-			return
-		end
-		local ch, r, hum, cam = LP.Character, rootOf(LP), humOf(LP), Workspace.CurrentCamera
-		if not ch or not r or not hum or not cam then return end
-		Hub.flyActiveState = true; hum.PlatformStand = true; hum.AutoRotate = false
-		Hub.keepArmsDownWhileFlying(ch)
-		if not Hub.flyBV or Hub.flyBV.Parent ~= r then
-			if Hub.flyBV then pcall(function() Hub.flyBV:Destroy() end) end
-			if Hub.flyBG then pcall(function() Hub.flyBG:Destroy() end) end
-			Hub.flyBV = Instance.new("BodyVelocity"); Hub.flyBV.MaxForce = Vector3.new(1e7, 1e7, 1e7); Hub.flyBV.P = 12500; Hub.flyBV.Velocity = Vector3.zero; Hub.flyBV.Parent = r
-			Hub.flyBG = Instance.new("BodyGyro"); Hub.flyBG.MaxTorque = Vector3.new(1e7, 1e7, 1e7); Hub.flyBG.P = 9000; Hub.flyBG.D = 500; Hub.flyBG.CFrame = r.CFrame; Hub.flyBG.Parent = r
-		end
-		local speed = tonumber(State.FlySpeed) or 60
-		local moveDir = hum.MoveDirection
-		local vel = Vector3.zero
-		if moveDir.Magnitude > 0.05 then
-			local camLook = cam.CFrame.LookVector
-			local flatLook = Vector3.new(camLook.X, 0, camLook.Z)
-			if flatLook.Magnitude > 0.01 then flatLook = flatLook.Unit end
-			vel = Vector3.new(moveDir.X, camLook.Y * (moveDir:Dot(flatLook)), moveDir.Z).Unit * speed
-		end
-		if UIS:IsKeyDown(Enum.KeyCode.Space) then vel += Vector3.new(0, speed, 0) end
-		if UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.LeftControl) then vel -= Vector3.new(0, speed, 0) end
-		r.AssemblyAngularVelocity = Vector3.zero
-		Hub.flyBV.Velocity = Hub.flyBV.Velocity:Lerp(vel, math.clamp(dt * 14, 0.15, 0.5))
-		local look = cam.CFrame.LookVector
-		Hub.flyBG.CFrame = Hub.flyBG.CFrame:Lerp(CFrame.lookAt(r.Position, r.Position + Vector3.new(look.X, look.Y * 0.15, look.Z)), math.clamp(dt * 16, 0.18, 0.5))
-	end))
-
-	track(RunService.Stepped:Connect(function()
-		if not Hub.Running or not State.Noclip or not LP.Character then return end
-		for _, part in ipairs(LP.Character:GetDescendants()) do if part:IsA("BasePart") then part.CanCollide = false end end
-	end))
-
-	track(UIS.JumpRequest:Connect(function()
-		if not Hub.Running or not State.InfJump then return end
-		local hum = humOf(LP)
-		if hum then pcall(function() hum:ChangeState(Enum.HumanoidStateType.Jumping) end) end
-	end))
-end
-
 
 ---------------------------------------------------------------------
--- TAB TERPISAH: CUSTOM SPEED, JUMP, GRAVITY & REKOMEND 50%
+-- TAB CUSTOM MOVE & AUTO SUMMIT (TERPISAH AGAR REGISTER AMAN)
 ---------------------------------------------------------------------
-do
-	addSectionHeader("CustomMoveTab", "Fly & Rekomend 50%", 40.0, "All")
-	addToggle("CustomMoveTab", "Terbang / Fly", "Terbang bebas ikuti kamera (Space/Shift naik turun)", "Fly", 40.01, nil, "All")
-	addRecLabelBelow("CustomMoveTab", "Rekomend 50%", 40.02, "All")
-	addToggle("CustomMoveTab", "Fly Rekomend 50%", "Kecepatan terbang 50% (30 stud/s) lebih terkendali", "FlyRec50", 40.03, function(on)
+;(function()
+	addSectionHeader("CustomMoveTab", "Custom Speed / Jump / Gravity & Rekomend 50%", 35.6, "All")
+	addRecLabelBelow("CustomMoveTab", "Rekomend 50%", 35.61, "All")
+	addToggle("CustomMoveTab", "Custom Rekomend 50% (Speed/Jump/Gravity)", "Atur Speed 50% (25), Jump 50% (50), Gravity 50% (98.1)", "CustomRec50", 35.62, function(on)
 		if on then
-			State.FlySpeed = 30
-			Notify({ title = "Fly Rekomend 50%", key = "tab_fly50", dur = 2.5, lines = { { "ok", "Fly Rekomend 50% aktif (Speed: 30)" } } })
+			State.CustomSpeedEnabled = true; State.CustomJumpEnabled = true; State.CustomGravityEnabled = true; State.CustomMove = true
+			State.WalkSpeedVal = 25; State.JumpPowerVal = 50; State.GravityVal = math.floor((OrigGravity * 0.5) * 10) / 10
+			save()
+			Notify({ title = "Custom Rekomend 50%", key = "cm_rec50", dur = 2.8, lines = { { "ok", "Speed 25 • Jump 50 • Gravity " .. tostring(State.GravityVal) .. " aktif" } } })
 		else
-			State.FlySpeed = 60
-		end
-		save()
-	end, "All")
-	addSliderControl("CustomMoveTab", "Fly Speed (Slider)", 10, 150, tonumber(State.FlySpeed) or 60, 1, 40.04, function(v)
-		State.FlySpeed = v; save()
-	end, "All")
-
-	addSectionHeader("CustomMoveTab", "Custom Speed (Terpisah)", 40.1, "All")
-	addToggle("CustomMoveTab", "Custom Speed", "Aktifkan kecepatan jalan custom secara terpisah", "CustomSpeedEnabled", 40.11, function(on)
-		if not on then
+			State.CustomSpeedEnabled = false; State.CustomJumpEnabled = false; State.CustomGravityEnabled = false; State.CustomMove = false
 			local hum = humOf(LP)
-			if hum then hum.WalkSpeed = 16 end
+			if hum then hum.WalkSpeed = 16; hum.JumpPower = 50 end
+			Workspace.Gravity = OrigGravity; save()
 		end
-		save()
-	end, "All")
-	addSliderControl("CustomMoveTab", "WalkSpeed (Slider)", 8, 250, tonumber(State.WalkSpeedVal) or 16, 1, 40.12, function(v)
-		State.WalkSpeedVal = v; State.CustomSpeedEnabled = true; save()
-	end, "All")
-	addCustomInputBox("CustomMoveTab", tostring(State.WalkSpeedVal or 16), "Input Custom Speed (default 16)", "custom speed kecepatan jalan", 40.13, function(box)
-		local n = tonumber(box.Text)
-		if n then State.WalkSpeedVal = n; State.CustomSpeedEnabled = true; save() end
 	end, "All")
 
-	addSectionHeader("CustomMoveTab", "Custom Jump (Terpisah)", 40.2, "All")
-	addToggle("CustomMoveTab", "Custom Jump", "Aktifkan kekuatan lompat custom secara terpisah", "CustomJumpEnabled", 40.21, function(on)
-		if not on then
-			local hum = humOf(LP)
-			if hum then hum.JumpPower = 50 end
-		end
+	addToggle("CustomMoveTab", "Aktifkan Custom Speed", "Terapkan kecepatan jalan custom", "CustomSpeedEnabled", 35.63, function(on)
+		if on then State.CustomMove = true end
+		if not on then local hum = humOf(LP); if hum then hum.WalkSpeed = 16 end end
 		save()
 	end, "All")
-	addSliderControl("CustomMoveTab", "JumpPower (Slider)", 16, 300, tonumber(State.JumpPowerVal) or 50, 1, 40.22, function(v)
-		State.JumpPowerVal = v; State.CustomJumpEnabled = true; save()
-	end, "All")
-	addCustomInputBox("CustomMoveTab", tostring(State.JumpPowerVal or 50), "Input Custom Jump (default 50)", "custom jump lompat kekuatan", 40.23, function(box)
-		local n = tonumber(box.Text)
-		if n then State.JumpPowerVal = n; State.CustomJumpEnabled = true; save() end
+	addSliderControl("CustomMoveTab", "Kecepatan Jalan (WalkSpeed)", 8, 120, tonumber(State.WalkSpeedVal) or 16, 1, 35.64, function(v)
+		State.WalkSpeedVal = v; State.CustomSpeedEnabled = true; State.CustomMove = true; save()
 	end, "All")
 
-	addSectionHeader("CustomMoveTab", "Custom Gravity (Terpisah)", 40.3, "All")
-	addToggle("CustomMoveTab", "Custom Gravity", "Aktifkan gravitasi dunia custom secara terpisah", "CustomGravityEnabled", 40.31, function(on)
-		if not on then
-			Workspace.Gravity = OrigGravity
-		end
+	addToggle("CustomMoveTab", "Aktifkan Custom Jump", "Terapkan kekuatan lompat custom", "CustomJumpEnabled", 35.65, function(on)
+		if on then State.CustomMove = true end
+		if not on then local hum = humOf(LP); if hum then hum.JumpPower = 50 end end
 		save()
 	end, "All")
-	addSliderControl("CustomMoveTab", "Gravity (Slider)", 0, 400, tonumber(State.GravityVal) or math.floor(OrigGravity), 1, 40.32, function(v)
-		State.GravityVal = v; State.CustomGravityEnabled = true; save()
-	end, "All")
-	addCustomInputBox("CustomMoveTab", tostring(math.floor(tonumber(State.GravityVal) or OrigGravity)), "Input Custom Gravity (default 196)", "custom gravity gravitasi", 40.33, function(box)
-		local n = tonumber(box.Text)
-		if n then State.GravityVal = n; State.CustomGravityEnabled = true; save() end
+	addSliderControl("CustomMoveTab", "Kekuatan Lompat (JumpPower)", 20, 220, tonumber(State.JumpPowerVal) or 50, 1, 35.66, function(v)
+		State.JumpPowerVal = v; State.CustomJumpEnabled = true; State.CustomMove = true; save()
 	end, "All")
 
-	addSectionHeader("CustomMoveTab", "HD (Kontras Warna, Cuaca & Musim)", 40.4, "All")
-	addToggle("CustomMoveTab", "Grafis Tajam (HD Sharpness)", "Sesuaikan kontras warna, cuaca & musim", "HDSharpness", 40.41, function()
-		applyShaderSystem()
-	end, "All")
-	addRecLabelBelow("CustomMoveTab", "Rekomend 50%", 40.42, "All")
-	addToggle("CustomMoveTab", "HD Rekomend 50%", "Setelan 50% untuk kontras warna, cuaca & musim", "HDRec50", 40.43, function(on)
-		if on then
-			State.HDSharpness = true
-			State.ShaderCategory = "shader warna ringan"
-			State.ShaderPreset = "siang"
-			State.ShaderWeather = "cerah"
-			State.ShaderSeason = "musim semi"
-			applyShaderSystem()
-			Notify({ title = "HD Rekomend 50%", key = "tab_hd50", dur = 2.5, lines = { { "ok", "HD Kontras/Warna/Cuaca/Musim 50% aktif" } } })
-		end
+	addToggle("CustomMoveTab", "Aktifkan Custom Gravity", "Terapkan gravitasi custom map", "CustomGravityEnabled", 35.67, function(on)
+		if on then State.CustomMove = true else Workspace.Gravity = OrigGravity end
 		save()
 	end, "All")
-	local bTabW = addButton("CustomMoveTab", 40.44, "Cuaca: Cerah / Mendung / Hujan (Cycle)")
-	track(bTabW.MouseButton1Click:Connect(function()
-		local order = { "cerah", "mendung", "hujan", "kabut" }
-		local idx = 1
-		for i, w in ipairs(order) do if w == State.ShaderWeather then idx = (i % #order) + 1; break end end
-		State.ShaderWeather = order[idx]; applyShaderSystem(); save()
-		Notify({ title = "Cuaca HD", key = "tab_w", dur = 2.0, lines = { { "ok", "Cuaca: " .. tostring(State.ShaderWeather) } } })
-	end))
-	local bTabS = addButton("CustomMoveTab", 40.45, "Musim: Kemarau / Semi / Gugur / Dingin (Cycle)")
-	track(bTabS.MouseButton1Click:Connect(function()
-		local order = { "kemarau", "musim semi", "musim gugur", "musim dingin" }
-		local idx = 1
-		for i, s in ipairs(order) do if s == State.ShaderSeason then idx = (i % #order) + 1; break end end
-		State.ShaderSeason = order[idx]; applyShaderSystem(); save()
-		Notify({ title = "Musim HD", key = "tab_s", dur = 2.0, lines = { { "ok", "Musim: " .. tostring(State.ShaderSeason) } } })
-	end))
+	addSliderControl("CustomMoveTab", "Gravitasi (Gravity)", 20, 300, tonumber(State.GravityVal) or math.floor(OrigGravity), 1, 35.68, function(v)
+		State.GravityVal = v; State.CustomGravityEnabled = true; State.CustomMove = true; save()
+	end, "All")
+end)()
 
-	addSectionHeader("CustomMoveTab", "Fog & Rekomend 50%", 40.5, "All")
-	addToggle("CustomMoveTab", "Efek Kabut (Fog)", "Aktifkan / atur kepadatan kabut", "CustomFog", 40.51, function(on)
-		if on then State.NoFog = false end
-		applyCustomFog(on)
+;(function()
+	addSectionHeader("AutoSummitTab", "Kecepatan Auto Summit & Checkpoint", 35.7, "All")
+	addToggle("AutoSummitTab", "Auto Checkpoint + Summit", "Otomatis menuju CP 1 -> CP terakhir -> Summit lalu matikan fitur mount", "AutoCheckpoint", 35.71, function(on)
+		if on then startAutoCheckpointSequence() else MountRunner.token += 1; setStatus("") end
 	end, "All")
-	addRecLabelBelow("CustomMoveTab", "Rekomend 50%", 40.52, "All")
-	addToggle("CustomMoveTab", "Fog Rekomend 50%", "Kabut 50% (Density 0.50)", "FogRec50", 40.53, function(on)
-		if on then
-			State.NoFog = false; State.CustomFog = true; State.FogDensityVal = 0.5
-			applyCustomFog(true)
-			Notify({ title = "Fog Rekomend 50%", key = "tab_fog50", dur = 2.5, lines = { { "ok", "Fog 50% aktif (Density: 0.50)" } } })
-		end
-		save()
+	addSliderControl("AutoSummitTab", "Kecepatan Auto Summit (Jeda Detik per CP)", 0.2, 10, tonumber(State.AutoSummitSpeedVal) or 2.5, 0.1, 35.72, function(v)
+		State.AutoSummitSpeedVal = v; save()
+		Notify({ title = "Kecepatan Auto Summit", key = "summit_spd", dur = 2.2, lines = { { "ok", "Jeda pindah CP/Summit diatur ke " .. string.format("%.1f", v) .. " detik" } } })
 	end, "All")
-
-	addSectionHeader("CustomMoveTab", "Zoom & Rekomend 50%", 40.6, "All")
-	addToggle("CustomMoveTab", "Zoom Bebas & FOV", "Atur zoom kamera & FOV", "FreeZoom", 40.61, function(on)
-		if not on then
-			LP.CameraMaxZoomDistance = OrigMaxZoom; LP.CameraMinZoomDistance = OrigMinZoom
-			local cam = Workspace.CurrentCamera
-			if cam then cam.FieldOfView = 70 end
-		end
-	end, "All")
-	addRecLabelBelow("CustomMoveTab", "Rekomend 50%", 40.62, "All")
-	addToggle("CustomMoveTab", "Zoom Rekomend 50%", "Zoom & FOV nyaman 50% (FOV 85)", "ZoomRec50", 40.63, function(on)
-		if on then
-			State.FreeZoom = true; State.FovVal = 85
-			local cam = Workspace.CurrentCamera
-			if cam then cam.FieldOfView = 85 end
-			Notify({ title = "Zoom Rekomend 50%", key = "tab_zoom50", dur = 2.5, lines = { { "ok", "Zoom 50% aktif (FOV: 85)" } } })
-		end
-		save()
-	end, "All")
-end
-
-do
-	addSectionHeader("AutoSummitTab", "Kontrol Kecepatan Auto Summit", 41.0, "All")
-	addToggle("AutoSummitTab", "Anti Reconnect / Anti Pause", "Otomatis aktif saat Auto Summit menyala", "AntiReconnect", 41.005, nil, "All")
-	addToggle("AutoSummitTab", "Auto Checkpoint + Summit", "Maju berurutan tanpa mundur ke CP sebelumnya", "AutoCheckpoint", 41.01, function(on)
-		if on then
-			startAutoCheckpointSequence()
-		else
-			MountRunner.token += 1
-			setStatus("")
-		end
-	end, "All")
-	addSliderControl("AutoSummitTab", "Jeda / Kecepatan Auto Summit (Detik)", 0.2, 10, tonumber(State.AutoSummitSpeedVal) or 2.5, 0.1, 41.02, function(v)
-		State.AutoSummitSpeedVal = v
-		save()
-	end, "All")
-	addCustomInputBox("AutoSummitTab", tostring(State.AutoSummitSpeedVal or 2.5), "Jeda antar CP / Summit (detik, misal 0.5 - 5)", "auto summit speed kecepatan jeda checkpoint", 41.03, function(box)
+	addCustomInputBox("AutoSummitTab", tostring(State.AutoSummitSpeedVal or 2.5), "Atur kecepatan/jeda detik (0.2 - 10, contoh: 1.5)", "kecepatan auto summit detik jeda cp", 35.73, function(box)
 		local n = tonumber(box.Text)
 		if n then
-			State.AutoSummitSpeedVal = math.clamp(n, 0.2, 10)
-			box.Text = tostring(State.AutoSummitSpeedVal)
-			save()
+			State.AutoSummitSpeedVal = math.clamp(n, 0.2, 10); box.Text = tostring(State.AutoSummitSpeedVal); save()
 		end
 	end, "All")
-	local btnFastSummit = addButton("AutoSummitTab", 41.04, "Kecepatan Cepat (0.5s)", "All")
-	track(btnFastSummit.MouseButton1Click:Connect(function()
-		State.AutoSummitSpeedVal = 0.5; save()
-		Notify({ title = "Auto Summit", key = "summit_spd", dur = 2, lines = { { "ok", "Jeda Auto Summit diset ke 0.5s (Cepat)" } } })
-	end))
-	local btnNormSummit = addButton("AutoSummitTab", 41.05, "Kecepatan Normal (2.5s)", "All")
-	track(btnNormSummit.MouseButton1Click:Connect(function()
-		State.AutoSummitSpeedVal = 2.5; save()
-		Notify({ title = "Auto Summit", key = "summit_spd", dur = 2, lines = { { "ok", "Jeda Auto Summit diset ke 2.5s (Normal)" } } })
-	end))
-end
+end)()
 
-do
+---------------------------------------------------------------------
+-- LOOP UTAMA & BERSIH-BERSIH
+---------------------------------------------------------------------
+;(function()
+	local lastAutoCoin = 0
+	local lastAutoSteal = 0
+	local lastAutoSafeSpotTp = 0
+	local lastAutoDodgeTp = 0
+	local lastMurderShot = 0
+
 	track(RunService.Heartbeat:Connect(function()
 		if not Hub.Running then return end
 		local hum = humOf(LP)
-		if (State.CustomMove or State.CustomSpeedEnabled) and hum then
-			pcall(function()
-				local targetWS = tonumber(State.WalkSpeedVal) or 16
-				if math.abs(hum.WalkSpeed - targetWS) > 0.05 then hum.WalkSpeed = targetWS end
-			end)
-		end
-		if (State.CustomMove or State.CustomJumpEnabled) and hum then
-			pcall(function()
-				local targetJP = tonumber(State.JumpPowerVal) or 50
-				if not hum.UseJumpPower then hum.UseJumpPower = true end
-				if math.abs(hum.JumpPower - targetJP) > 0.05 then hum.JumpPower = targetJP end
-			end)
+		local r = rootOf(LP)
+
+		if hum and (State.CustomMove or State.CustomSpeedEnabled or State.CustomJumpEnabled) then
+			if State.CustomSpeedEnabled or (State.CustomMove and not State.CustomJumpEnabled and not State.CustomGravityEnabled) then
+				hum.WalkSpeed = tonumber(State.WalkSpeedVal) or 16
+			end
+			if State.CustomJumpEnabled or (State.CustomMove and not State.CustomSpeedEnabled and not State.CustomGravityEnabled) then
+				hum.UseJumpPower = true
+				hum.JumpPower = tonumber(State.JumpPowerVal) or 50
+			end
 		end
 		if State.CustomMove or State.CustomGravityEnabled then
-			local targetGrav = tonumber(State.GravityVal) or OrigGravity
-			if math.abs(Workspace.Gravity - targetGrav) > 0.05 then Workspace.Gravity = targetGrav end
+			Workspace.Gravity = tonumber(State.GravityVal) or OrigGravity
 		end
-		if State.WallStick and hum and rootOf(LP) then
-			local r = rootOf(LP)
-			if hum.FloorMaterial == Enum.Material.Air and not UIS:IsKeyDown(Enum.KeyCode.Space) then
-				local rp = RaycastParams.new(); rp.FilterType = Enum.RaycastFilterType.Exclude; rp.FilterDescendantsInstances = { LP.Character or gui }
-				local cf = r.CFrame
-				local dirs = { hum.MoveDirection.Magnitude > 0.05 and hum.MoveDirection.Unit or nil, cf.LookVector, -cf.LookVector, cf.RightVector, -cf.RightVector }
-				for _, dir in ipairs(dirs) do
-					if dir then
-						local hit = Workspace:Raycast(r.Position, dir * 3.5, rp)
-						if hit and hit.Instance and hit.Instance.CanCollide and math.abs(hit.Normal.Y) < 0.5 and r.AssemblyLinearVelocity.Y < 0 then
-							r.AssemblyLinearVelocity = Vector3.new(r.AssemblyLinearVelocity.X * 0.5, 0, r.AssemblyLinearVelocity.Z * 0.5)
-							break
+
+		if State.FullBright then
+			Lighting.Brightness = 3; Lighting.ClockTime = 14; Lighting.GlobalShadows = false
+			Lighting.OutdoorAmbient = Color3.new(1, 1, 1); Lighting.Ambient = Color3.new(0.8, 0.8, 0.8)
+		end
+		if State.NoFog then
+			Lighting.FogEnd = 1e6; Lighting.FogStart = 1e6
+			local atm = Lighting:FindFirstChildOfClass("Atmosphere")
+			if atm and atm.Name ~= "VerxHubFogAtmosphere" then pcall(function() atm.Density = 0 end) end
+		elseif State.CustomFog then
+			applyCustomFog(true)
+		end
+		if State.FreeZoom then
+			LP.CameraMaxZoomDistance = 100000; LP.CameraMinZoomDistance = 0.5
+			local cam = Workspace.CurrentCamera
+			if cam then cam.FieldOfView = tonumber(State.FovVal) or 70 end
+		elseif State.ZoomRec50 then
+			local cam = Workspace.CurrentCamera
+			if cam then cam.FieldOfView = 85 end
+		end
+
+		if State.TeleportPlayerToMe and r then
+			if os.clock() - lastAutoSafeSpotTp >= 0.45 then
+				lastAutoSafeSpotTp = os.clock()
+				pcall(pullAllPlayersToMe)
+			end
+		end
+
+		if State.FollowPlayer and r then
+			local target = getSelectedPlayer()
+			local tr = target and rootOf(target)
+			if tr then
+				local off = tonumber(State.TeleportOffsetStuds) or 5
+				pcall(function() LP.Character:PivotTo(tr.CFrame * CFrame.new(0, 1.5, off)) end)
+			end
+		end
+
+		if State.CarryPlayer and r then
+			local target = getSelectedPlayer()
+			local tCh = target and target.Character
+			local tRoot = target and rootOf(target)
+			if target and tCh and tRoot then
+				local thum = humOf(target)
+				if thum then
+					pcall(function() thum.PlatformStand = true; thum.Sit = false end)
+				end
+				local carryCF = r.CFrame * CFrame.new(1.6, 0.4, -1.3)
+				pcall(function()
+					for _, part in ipairs(tCh:GetDescendants()) do
+						if part:IsA("BasePart") then
+							part.Anchored = false; part.Massless = true; part.CanCollide = false
+							part.AssemblyLinearVelocity = Vector3.zero; part.AssemblyAngularVelocity = Vector3.zero
 						end
+					end
+					tCh:PivotTo(carryCF)
+				end)
+				local existingWeld = tRoot:FindFirstChild("VerxRealCarryWeld")
+				if not existingWeld then
+					pcall(function()
+						local w = Instance.new("WeldConstraint")
+						w.Name = "VerxRealCarryWeld"; w.Part0 = r; w.Part1 = tRoot; w.Parent = tRoot
+					end)
+				end
+			else
+				stopAllCarry()
+			end
+		end
+
+		if State.SpectatePlayer then
+			local target = getSelectedPlayer()
+			local th = target and humOf(target)
+			local cam = Workspace.CurrentCamera
+			if th and cam then cam.CameraSubject = th end
+		end
+
+		if State.AutoSafeSpot and r then
+			local seeker, sDist = findNearestSeeker()
+			if seeker and sDist < 42 and (os.clock() - lastAutoSafeSpotTp >= 1.2) then
+				local hideCF = findSafeHideSpot(seeker)
+				if hideCF then
+					lastAutoSafeSpotTp = os.clock()
+					tpTo(hideCF)
+				end
+			end
+		end
+
+		if State.AutoDodgeKnife and r then
+			local seeker, sDist = findNearestSeeker()
+			if seeker and sDist < 22 and (os.clock() - lastAutoDodgeTp >= 0.75) then
+				local dodgeCF = findSafeHideSpot(seeker)
+				if dodgeCF then
+					lastAutoDodgeTp = os.clock()
+					tpTo(dodgeCF)
+				end
+			end
+		end
+
+		if State.AutoGrabGun and r then
+			local gunPart = findDroppedGun()
+			if gunPart then
+				tpTo(gunPart.CFrame + Vector3.new(0, 2, 0))
+				firePromptNear(gunPart.Position, 12)
+			end
+		end
+
+		if State.AutoSheriffShoot and r then
+			local murder = isMurdererPlayer(getSelectedPlayer()) and getSelectedPlayer() or nil
+			if not murder then
+				for _, p in ipairs(Players:GetPlayers()) do
+					if isMurdererPlayer(p) then murder = p; break end
+				end
+			end
+			local mRoot = murder and rootOf(murder)
+			if murder and mRoot and (os.clock() - lastMurderShot >= 0.25) then
+				local tool = getTool()
+				local aimPos = getBodyAimPos(murder) or mRoot.Position
+				local cam = Workspace.CurrentCamera
+				if cam then cam.CFrame = CFrame.lookAt(cam.CFrame.Position, aimPos) end
+				if tool then pcall(function() tool:Activate() end) end
+				clickTembakButton()
+				lastMurderShot = os.clock()
+			end
+		end
+
+		if State.AutoCoin and r and (os.clock() - lastAutoCoin >= 0.35) then
+			lastAutoCoin = os.clock()
+			for _, d in ipairs(Workspace:GetDescendants()) do
+				if d:IsA("BasePart") and not inPlayerChar(d) and matchAny(d.Name, { "coin", "koin", "gem", "diamond", "orb", "cash", "money", "drop", "gift" }) then
+					if (d.Position - r.Position).Magnitude < 180 then
+						tpTo(d.CFrame + Vector3.new(0, 2, 0))
+						firePromptNear(d.Position, 10)
+						break
 					end
 				end
 			end
 		end
-		if State.CarryPlayer then
-			local target, myRoot = getSelectedPlayer(), rootOf(LP)
-			local tRoot, tHum = target and rootOf(target), target and humOf(target)
-			if target and target.Character and myRoot and tRoot then
+
+		if State.AutoStealEgg and r and (os.clock() - lastAutoSteal >= 0.45) then
+			lastAutoSteal = os.clock()
+			local items = findEggsOrFruits()
+			if items[1] then
+				tpTo(items[1].part.CFrame + Vector3.new(0, 2, 0))
+				firePromptNear(items[1].part.Position, 14)
+			end
+		end
+	end))
+
+	track(RunService.Stepped:Connect(function()
+		if not Hub.Running then return end
+		local ch = LP.Character
+		if State.Noclip and ch then
+			for _, part in ipairs(ch:GetDescendants()) do
+				if part:IsA("BasePart") then part.CanCollide = false end
+			end
+		end
+		if State.WallStick and ch then
+			local r = rootOf(LP)
+			if r then
+				r.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+			end
+		end
+	end))
+
+	track(UIS.JumpRequest:Connect(function()
+		if Hub.Running and State.InfJump then
+			local h = humOf(LP)
+			if h then h:ChangeState(Enum.HumanoidStateType.Jumping) end
+		end
+	end))
+
+	track(LP.Idled:Connect(function()
+		if Hub.Running and State.AntiAFK and VIM then
+			pcall(function()
+				VIM:SendKeyEvent(true, Enum.KeyCode.Space, false, game)
+				task.wait(0.05)
+				VIM:SendKeyEvent(false, Enum.KeyCode.Space, false, game)
+			end)
+		end
+	end))
+end)()
+
+-- Fly controller (stabil, dukung mobile & tidak bentrok WallStick)
+;(function()
+	local flyBV, flyBG
+	local wasFlying = false
+
+	local function stopFly()
+		if flyBV then pcall(function() flyBV:Destroy() end); flyBV = nil end
+		if flyBG then pcall(function() flyBG:Destroy() end); flyBG = nil end
+		if wasFlying then
+			wasFlying = false
+			local h = humOf(LP)
+			if h then
 				pcall(function()
-					if tHum then tHum.PlatformStand = true; tHum.Sit = true end
-					for _, part in ipairs(target.Character:GetDescendants()) do
-						if part:IsA("BasePart") then part.CanCollide = false; part.AssemblyLinearVelocity = Vector3.zero; part.AssemblyAngularVelocity = Vector3.zero end
-					end
-					target.Character:PivotTo(myRoot.CFrame * CFrame.new(1.65, 0, 0))
-					if not tRoot:FindFirstChild("VerxRealCarryWeld") then
-						local w = Instance.new("WeldConstraint"); w.Name = "VerxRealCarryWeld"; w.Part0 = myRoot; w.Part1 = tRoot; w.Parent = tRoot
-					end
+					h.PlatformStand = false
+					h:ChangeState(Enum.HumanoidStateType.GettingUp)
 				end)
 			end
 		end
-	end))
-end
+	end
 
-do
 	track(RunService.RenderStepped:Connect(function()
-		if not Hub.Running then return end
+		if not Hub.Running then stopFly(); return end
+		local r = rootOf(LP)
+		local h = humOf(LP)
 		local cam = Workspace.CurrentCamera
-		if State.FullBright then Lighting.Brightness = 2.5; Lighting.ClockTime = 14; Lighting.GlobalShadows = false end
-		if State.NoFog then
-			Lighting.FogEnd = 1e6; Lighting.FogStart = 1e6
-			local customFogPart = Workspace:FindFirstChild("VerxHubDenseFogPart")
-			if customFogPart then pcall(function() customFogPart:Destroy() end) end
-		elseif State.CustomFog then
-			applyCustomFog(true)
-			local fogPart, r = Workspace:FindFirstChild("VerxHubDenseFogPart"), rootOf(LP)
-			local centerPos = (cam and cam.CFrame.Position) or (r and r.Position)
-			if fogPart and centerPos then pcall(function() fogPart.CFrame = CFrame.new(centerPos) end) end
-		end
-		if State.FreeZoom then
-			LP.CameraMaxZoomDistance = 10000; LP.CameraMinZoomDistance = 0.5
-			if cam then cam.FieldOfView = tonumber(State.FovVal) or 70 end
-		end
-		local target = getSelectedPlayer()
-		if State.SpectatePlayer and target and target.Character and cam then
-			local hum = humOf(target)
-			if hum then cam.CameraSubject = hum end
-		end
-		if State.FollowPlayer and target and target.Character and alive(LP) then
-			local tr = rootOf(target)
-			if tr then tpTo(tr.CFrame * CFrame.new(0, 2.5, tonumber(State.TeleportOffsetStuds) or 5)) end
-		end
-		if State.TeleportPlayerToMe and alive(LP) then pullAllPlayersToMe() end
-	end))
-end
+		if not State.Fly or not r or not cam then stopFly(); return end
 
-do
-	task.spawn(function()
-		while Hub.Running do
-			task.wait((State.AutoKill or State.FpsShoot) and 0.25 or 0.9)
-			if not alive(LP) then continue end
+		if State.WallStick then
+			State.WallStick = false
+		end
+
+		wasFlying = true
+		if h then
 			pcall(function()
-				local r = rootOf(LP)
-				if not r then return end
-				if (State.AutoKill or State.FpsShoot) and not (Hub.IsObbyTower or Hub.IsMount) then
-					local targetP
-					for _, p in ipairs(Players:GetPlayers()) do if p ~= LP and not isDown(p) and rootOf(p) then targetP = p; break end end
-					if targetP then
-						local aimPos, tRoot = getBodyAimPos(targetP), rootOf(targetP)
-						if aimPos and tRoot then
-							if State.AutoKill then
-								local backDir = -tRoot.CFrame.LookVector
-								tpTo(CFrame.lookAt(Vector3.new(aimPos.X + backDir.X * 2.5, aimPos.Y, aimPos.Z + backDir.Z * 2.5), aimPos))
-							end
-							local tool = getTool()
-							if tool then pcall(function() tool:Activate() end) end
-							pcall(clickTembakButton)
-						end
-					end
-				end
-				if State.AutoCoin then
-					for _, d in ipairs(Workspace:GetDescendants()) do
-						if d:IsA("BasePart") and not inPlayerChar(d) and matchAny(d.Name, { "coin", "koin", "gem", "money" }) and firetouchinterest then
-							pcall(firetouchinterest, r, d, 0); pcall(firetouchinterest, r, d, 1)
-						end
-					end
-				end
-				if State.AutoGrabGun and not (Hub.IsObbyTower or Hub.IsMount) then
-					for _, d in ipairs(Workspace:GetDescendants()) do
-						if (d:IsA("Tool") or d:IsA("BasePart") or d:IsA("Model")) and not inPlayerChar(d) and matchAny(d.Name, { "gun", "pistol", "revolver", "droppedgun", "weapon" }) then
-							local bp = d:IsA("BasePart") and d or d:FindFirstChildWhichIsA("BasePart", true)
-							if bp and bp.Parent then tpTo(bp.CFrame + Vector3.new(0, 1.5, 0)); firePromptNear(bp.Position, 10); break end
-						end
-					end
-				end
-				if State.AutoStealEgg and not (Hub.IsObbyTower or Hub.IsMount) then
-					local items = findEggsOrFruits()
-					if items[1] and items[1].part and items[1].part.Parent then
-						tpTo(items[1].part.CFrame + Vector3.new(0, 2, 0)); firePromptNear(items[1].part.Position, 14)
-					end
-				end
-				if State.AutoReplay then pcall(clickReplayOrPlayAgain) end
+				h.Sit = false
+				h.PlatformStand = true
 			end)
 		end
-	end)
-end
 
----------------------------------------------------------------------
--- KILAU TEKS FITUR HALUS & UNLOAD
----------------------------------------------------------------------
-Hub.shimmerTargets = {}
-function Hub.attachCalmShimmer(txtObj, baseColor, phaseOffset)
-	if not txtObj or not (txtObj:IsA("TextLabel") or txtObj:IsA("TextButton")) then return end
-	local grad = txtObj:FindFirstChild("VerxCalmShimmer") or Instance.new("UIGradient")
-	grad.Name = "VerxCalmShimmer"; grad.Rotation = 15; grad.Parent = txtObj
-	local cBase = baseColor or txtObj.TextColor3 or T.Text
-	local cGlow = cBase:Lerp(Color3.new(1, 1, 1), 0.52)
-	local cSoft = cBase:Lerp(Color3.fromRGB(165, 195, 245), 0.25)
-	grad.Color = ColorSequence.new({
-		ColorSequenceKeypoint.new(0.0, cBase), ColorSequenceKeypoint.new(0.35, cSoft),
-		ColorSequenceKeypoint.new(0.5, cGlow), ColorSequenceKeypoint.new(0.65, cSoft), ColorSequenceKeypoint.new(1.0, cBase),
-	})
-	Hub.shimmerTargets[#Hub.shimmerTargets + 1] = { grad = grad, phase = phaseOffset or (#Hub.shimmerTargets * 0.19) }
-end
+		if not flyBV or not flyBV.Parent then
+			flyBV = Instance.new("BodyVelocity"); flyBV.Name = "VerxFlyBV"; flyBV.MaxForce = Vector3.new(1e5, 1e5, 1e5); flyBV.Parent = r
+		end
+		if not flyBG or not flyBG.Parent then
+			flyBG = Instance.new("BodyGyro"); flyBG.Name = "VerxFlyBG"; flyBG.MaxTorque = Vector3.new(1e5, 1e5, 1e5); flyBG.P = 1e4; flyBG.Parent = r
+		end
 
-do
-	for _, item in pairs(navButtons) do Hub.attachCalmShimmer(item.btn, T.Text, nil) end
-	Hub.attachCalmShimmer(pageTitleLbl, T.Text, 0.1)
-	Hub.attachCalmShimmer(pageSubLbl, T.Muted, 0.25)
-	for _, desc in ipairs(win:GetDescendants()) do
-		if (desc:IsA("TextLabel") or desc:IsA("TextButton")) and desc ~= minBtn and desc ~= closeBtn then
-			Hub.attachCalmShimmer(desc, desc.TextColor3, nil)
+		local spd = tonumber(State.FlySpeed) or 60
+		local moveVec = Vector3.zero
+		if UIS:IsKeyDown(Enum.KeyCode.W) then moveVec += cam.CFrame.LookVector end
+		if UIS:IsKeyDown(Enum.KeyCode.S) then moveVec -= cam.CFrame.LookVector end
+		if UIS:IsKeyDown(Enum.KeyCode.A) then moveVec -= cam.CFrame.RightVector end
+		if UIS:IsKeyDown(Enum.KeyCode.D) then moveVec += cam.CFrame.RightVector end
+		if UIS:IsKeyDown(Enum.KeyCode.Space) then moveVec += Vector3.new(0, 1, 0) end
+		if UIS:IsKeyDown(Enum.KeyCode.LeftShift) then moveVec -= Vector3.new(0, 1, 0) end
+
+		if moveVec.Magnitude < 0.01 and h and h.MoveDirection.Magnitude > 0.01 then
+			local md = h.MoveDirection
+			local lookFlat = Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z)
+			if lookFlat.Magnitude > 0.001 then
+				lookFlat = lookFlat.Unit
+				local rightFlat = Vector3.new(cam.CFrame.RightVector.X, 0, cam.CFrame.RightVector.Z).Unit
+				local forwardAmt = md:Dot(lookFlat)
+				local rightAmt = md:Dot(rightFlat)
+				moveVec = (cam.CFrame.LookVector * forwardAmt) + (cam.CFrame.RightVector * rightAmt)
+			else
+				moveVec = md
+			end
+		end
+
+		if moveVec.Magnitude > 0 then moveVec = moveVec.Unit * spd end
+		flyBV.Velocity = moveVec
+		flyBG.CFrame = CFrame.lookAt(r.Position, r.Position + cam.CFrame.LookVector)
+	end))
+end)()
+
+-- ESP controller
+;(function()
+	local espFolder = N("Folder", { Name = "VerxHubESP" }, gui)
+	local cache = {}
+	local function clearEspFor(p)
+		if cache[p] then
+			for _, obj in ipairs(cache[p]) do pcall(function() obj:Destroy() end) end
+			cache[p] = nil
 		end
 	end
+	track(Players.PlayerRemoving:Connect(clearEspFor))
 	track(RunService.RenderStepped:Connect(function()
-		if not Hub.Running then return end
-		local t = (os.clock() * 0.22) % 1
-		for _, entry in ipairs(Hub.shimmerTargets) do
-			if entry.grad and entry.grad.Parent then
-				entry.grad.Offset = Vector2.new(((t + entry.phase) % 1) * 1.4 - 0.7, 0)
+		local enabled = Hub.Running and (State.EnemyESP or State.EnemyCharESP or State.EnemyLocESP)
+		if not enabled then
+			for p in pairs(cache) do clearEspFor(p) end
+			return
+		end
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p ~= LP and alive(p) and p.Character then
+				local r = rootOf(p)
+				if r then
+					if not cache[p] then
+						local hl = Instance.new("Highlight")
+						hl.Name = "VerxHL"; hl.FillColor = Color3.fromRGB(235, 88, 80); hl.OutlineColor = Color3.new(1, 1, 1)
+						hl.FillTransparency = 0.55; hl.OutlineTransparency = 0.1; hl.Adornee = p.Character; hl.Parent = espFolder
+						local bg = Instance.new("BillboardGui")
+						bg.Name = "VerxTag"; bg.Size = UDim2.fromOffset(140, 22); bg.StudsOffset = Vector3.new(0, 3.2, 0)
+						bg.AlwaysOnTop = true; bg.Adornee = r; bg.Parent = espFolder
+						local lbl = Instance.new("TextLabel")
+						lbl.Name = "Lbl"; lbl.Size = UDim2.fromScale(1, 1); lbl.BackgroundTransparency = 1
+						lbl.Font = Enum.Font.GothamBold; lbl.TextSize = 10; lbl.TextColor3 = Color3.new(1, 1, 1)
+						lbl.TextStrokeTransparency = 0.3; lbl.Parent = bg
+						cache[p] = { hl, bg }
+					end
+					local bg = cache[p][2]
+					local lbl = bg and bg:FindFirstChild("Lbl")
+					if lbl then
+						local h = humOf(p)
+						local hp = h and math.floor(h.Health) or 100
+						lbl.Text = string.format("@%s | HP %d | %dm", p.Name, hp, metersTo(r.Position))
+					end
+				end
+			else
+				clearEspFor(p)
 			end
 		end
 	end))
-end
-
-applyLanguageToUI(win)
-refreshView()
-if State.AutoCheckpoint then task.defer(startAutoCheckpointSequence) end
+end)()
 
 
 ---------------------------------------------------------------------
--- ANTI RECONNECT & ANTI GAMEPLAY PAUSED (OTOMATIS SAAT AUTO SUMMIT)
+-- MODUL KHUSUS MOUNT (TERMASUK MOUNT SAWIT 40 CP)
 ---------------------------------------------------------------------
-do
-	task.spawn(function()
-		local CoreGui = game:GetService("CoreGui")
-		while Hub.Running do
-			task.wait(0.8)
-			if State.AntiReconnect or State.AutoCheckpoint then
-				-- 1. Coba sembunyikan overlay Gameplay Paused jika muncul
-				pcall(function()
-					local rpg = CoreGui:FindFirstChild("RobloxPromptGui")
-					if rpg then
-						local po = rpg:FindFirstChild("promptOverlay")
-						if po then
-							for _, child in ipairs(po:GetChildren()) do
-								if child.Name == "ErrorPrompt" or child.Name == "PausePrompt" then
-									-- Cek apakah ini disconnect error
-									local isDisconnect = false
-									for _, d in ipairs(child:GetDescendants()) do
-										if d:IsA("TextLabel") then
-											local lt = lower(d.Text)
-											if lt:find("disconnect", 1, true) or lt:find("reconnect", 1, true) or lt:find("lost connection", 1, true) or lt:find("terputus", 1, true) then
-												isDisconnect = true
-												break
-											end
-										end
-									end
-									if isDisconnect then
-										pcall(function()
-											TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LP)
-										end)
-									else
-										child.Visible = false
-									end
+Hub.MountSawit = Hub.MountSawit or {
+	Name = "MOUNT SAWIT",
+	TargetCheckpoints = 40,
+	Checkpoints = {},
+	CurrentIndex = 0,
+}
+
+;(function()
+	local function getMountRoot(character)
+		if not character then return nil end
+		return character:FindFirstChild("HumanoidRootPart")
+			or character:FindFirstChildWhichIsA("BasePart")
+	end
+
+	local function getMountPosition(obj)
+		if not obj or not obj.Parent then return nil end
+		if obj:IsA("BasePart") then
+			return obj.Position
+		elseif obj:IsA("Attachment") then
+			return obj.WorldPosition
+		elseif obj:IsA("Model") then
+			local primary = obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart", true)
+			if primary then return primary.Position end
+			local okPivot, piv = pcall(function() return obj:GetPivot() end)
+			if okPivot and typeof(piv) == "CFrame" then return piv.Position end
+		end
+		return nil
+	end
+
+	local function extractSawitNumber(str)
+		local num = tonumber(string.match(tostring(str or ""), "%d+"))
+		if num and num >= 1 and num <= 999 then
+			return num
+		end
+		return nil
+	end
+
+	function Hub.MountSawit:Scan()
+		table.clear(self.Checkpoints)
+		local keywords = { "cp", "checkpoint", "stage", "stages", "sawit", "mount", "summit", "puncak" }
+		local candidates = {}
+
+		for _, desc in ipairs(Workspace:GetDescendants()) do
+			if not inPlayerChar(desc) and not inCharacter(desc) and not (gui and desc:IsDescendantOf(gui)) then
+				if desc:IsA("BasePart") or desc:IsA("Model") or desc:IsA("Attachment") then
+					local lowerName = lower(desc.Name)
+					local parentName = desc.Parent and lower(desc.Parent.Name) or ""
+					local hasTouch = desc:FindFirstChildWhichIsA("TouchTransmitter", true) ~= nil
+					local hasPrompt = desc:FindFirstChildWhichIsA("ProximityPrompt", true) ~= nil
+
+					local matched = hasTouch or hasPrompt
+					if not matched then
+						for _, kw in ipairs(keywords) do
+							if string.find(lowerName, kw, 1, true) or string.find(parentName, kw, 1, true) then
+								matched = true
+								break
+							end
+						end
+					end
+
+					local pos = getMountPosition(desc)
+					if matched and pos then
+						table.insert(candidates, {
+							Instance = desc,
+							Name = desc.Name,
+							ParentName = desc.Parent and desc.Parent.Name or "Workspace",
+							Position = pos,
+							ParsedNum = extractSawitNumber(desc.Name),
+						})
+					end
+				end
+			end
+		end
+
+		table.sort(candidates, function(a, b)
+			if a.ParsedNum and b.ParsedNum and a.ParsedNum ~= b.ParsedNum then
+				return a.ParsedNum < b.ParsedNum
+			end
+			if math.abs(a.Position.Y - b.Position.Y) > 1.5 then
+				return a.Position.Y < b.Position.Y
+			end
+			return tostring(a.Instance:GetFullName()) < tostring(b.Instance:GetFullName())
+		end)
+
+		self.Checkpoints = candidates
+		return self.Checkpoints
+	end
+
+	function Hub.MountSawit:TeleportToIndex(index)
+		local item = self.Checkpoints[index]
+		if not item then return false end
+
+		local root = getMountRoot(LP.Character)
+		if not root or not LP.Character then return false end
+
+		local targetCFrame = CFrame.new(item.Position + Vector3.new(0, 4, 0))
+		pcall(function()
+			LP.Character:PivotTo(targetCFrame)
+		end)
+
+		if item.Instance:IsA("BasePart") and typeof(firetouchinterest) == "function" then
+			pcall(function()
+				firetouchinterest(root, item.Instance, 0)
+				task.wait(0.05)
+				firetouchinterest(root, item.Instance, 1)
+			end)
+		end
+
+		self.CurrentIndex = index
+		return true
+	end
+
+	function Hub.MountSawit:GetLeaderstatCheckpoint()
+		local ls = LP:FindFirstChild("leaderstats")
+		if not ls then return nil end
+
+		for _, stat in ipairs(ls:GetChildren()) do
+			local n = lower(stat.Name)
+			if string.find(n, "cp", 1, true) or string.find(n, "stage", 1, true) or string.find(n, "check", 1, true) then
+				return stat.Value, stat.Name
+			end
+		end
+		return nil
+	end
+end)()
+
+
+---------------------------------------------------------------------
+-- AUTO SUMMIT & CHECKPOINT v8.29 (SYNC NOTIF MAP + FILTER KETAT)
+---------------------------------------------------------------------
+Hub.AutoSummitFix = Hub.AutoSummitFix or {
+	Running = false,
+	SessionId = 0,
+	CurrentIndex = 0,
+	ElapsedSeconds = 0,
+	MapConfirmTimeout = 1.5,
+	Nodes = {},
+}
+
+;(function()
+	local function formatClock(sec)
+		local total = math.max(0, math.floor(tonumber(sec) or 0))
+		local mins = math.floor(total / 60)
+		local rem = total % 60
+		return string.format("%02d:%02d", mins, rem)
+	end
+
+	local function getCharRoot()
+		local ch = LP and LP.Character
+		if not ch then return nil end
+		return ch:FindFirstChild("HumanoidRootPart")
+			or ch:FindFirstChild("UpperTorso")
+			or ch:FindFirstChild("Torso")
+			or ch:FindFirstChildWhichIsA("BasePart", true)
+	end
+
+	local function getObjPosCFrame(inst)
+		if not inst or not inst.Parent then return nil, nil end
+		if inst:IsA("BasePart") then
+			return inst.Position, inst.CFrame
+		elseif inst:IsA("Attachment") then
+			return inst.WorldPosition, inst.WorldCFrame
+		elseif inst:IsA("Model") then
+			local pp = inst.PrimaryPart or inst:FindFirstChildWhichIsA("BasePart", true)
+			if pp then return pp.Position, pp.CFrame end
+			local ok, piv = pcall(function() return inst:GetPivot() end)
+			if ok and typeof(piv) == "CFrame" then return piv.Position, piv end
+		end
+		return nil, nil
+	end
+
+	local function hasDecorOrTreeNoise(nameStr, parentStr)
+		local s = lower(tostring(nameStr or ""))
+		local p = lower(tostring(parentStr or ""))
+		local noiseWords = {
+			"tree", "beechwood", "pine", "oak", "birch", "leaf", "leaves",
+			"foliage", "bush", "grass", "flower", "rock", "stone", "cliff",
+			"boulder", "branch", "log", "plank", "terrain", "water", "cloud",
+			"decor", "decoration", "prop", "lamp", "light", "sign", "part", "mesh",
+			"lobby", "spawn"
+		}
+		for _, w in ipairs(noiseWords) do
+			if s:find(w, 1, true) or p:find(w, 1, true) then
+				return true
+			end
+		end
+		return false
+	end
+
+	local function isCpDecor(nameStr, parentStr)
+		local s = lower(tostring(nameStr or "") .. " " .. tostring(parentStr or ""))
+		for _, w in ipairs({ "tree", "leaf", "leaves", "foliage", "bush", "grass", "flower", "decor", "lamp", "cloud" }) do
+			if s:find(w, 1, true) then return true end
+		end
+		return false
+	end
+
+	local function extractExplicitCpNumber(nameStr, parentStr)
+		local s = tostring(nameStr or "")
+		local p = tostring(parentStr or "")
+		local ls = lower(s)
+		local lp = lower(p)
+
+		local num = ls:match("^cp[%s_%-:]*0*(%d+)$")
+			or ls:match("^checkpoint[%s_%-:]*0*(%d+)$")
+			or ls:match("^stage[%s_%-:]*0*(%d+)$")
+			or ls:match("^level[%s_%-:]*0*(%d+)$")
+			or ls:match("checkpoint[%s_%-:]*0*(%d+)")
+			or ls:match("%f[%a]cp[%s_%-:]*0*(%d+)")
+			or ls:match("stage[%s_%-:]*0*(%d+)")
+			or s:match("^%s*0*(%d+)%s*$")
+
+		if num then
+			return tonumber(num), true
+		end
+
+		if not isCpDecor(s, p) then
+			local pNum = lp:match("^cp[%s_%-:]*0*(%d+)$")
+				or lp:match("^checkpoint[%s_%-:]*0*(%d+)$")
+				or lp:match("^stage[%s_%-:]*0*(%d+)$")
+				or lp:match("checkpoint[%s_%-:]*0*(%d+)")
+				or lp:match("%f[%a]cp[%s_%-:]*0*(%d+)")
+				or p:match("^%s*0*(%d+)%s*$")
+			if pNum then
+				return tonumber(pNum), true
+			end
+		end
+
+		return nil, false
+	end
+
+	local function isSummitName(nameStr, parentStr)
+		local s = lower(tostring(nameStr or ""))
+		local p = lower(tostring(parentStr or ""))
+		for _, w in ipairs({ "summit", "puncak", "peak", "finish", "goal" }) do
+			if s:find(w, 1, true) or p:find(w, 1, true) then
+				return true
+			end
+		end
+		return false
+	end
+
+	local function getCurrentCheckpointValue()
+		local ls = LP and LP:FindFirstChild("leaderstats")
+		if ls then
+			for _, stat in ipairs(ls:GetChildren()) do
+				local n = lower(stat.Name)
+				if n == "cp" or n == "stage" or n == "checkpoint" or n:find("cp", 1, true) or n:find("stage", 1, true) or n:find("check", 1, true) then
+					local num = tonumber(stat.Value)
+					if num and num >= 0 then
+						return num
+					end
+				end
+			end
+		end
+		return nil
+	end
+
+	local function snapshotMapCpTexts()
+		local found = {}
+		if not PG then return found end
+		for _, d in ipairs(PG:GetDescendants()) do
+			if d:IsA("TextLabel") and d.Visible and (not gui or not d:IsDescendantOf(gui)) then
+				local txt = tostring(d.Text or "")
+				local ltxt = lower(txt)
+				if ltxt:find("checkpoint", 1, true) or ltxt:find("berhasil", 1, true) or ltxt:find("summit", 1, true) or ltxt:find("puncak", 1, true) or ltxt:find("cp", 1, true) then
+					found[txt] = true
+				end
+			end
+		end
+		return found
+	end
+
+	local function waitForMapCpNotification(prevCpValue, beforeTexts, timeoutSec, sid)
+		local deadline = os.clock() + (timeoutSec or Hub.AutoSummitFix.MapConfirmTimeout or 4.5)
+		while os.clock() < deadline and Hub.Running and State.AutoCheckpoint and Hub.AutoSummitFix.SessionId == sid do
+			local curCp = getCurrentCheckpointValue()
+			if curCp and prevCpValue ~= nil and curCp > prevCpValue then
+				return true, "CP naik ke " .. tostring(curCp)
+			end
+
+			if PG then
+				for _, d in ipairs(PG:GetDescendants()) do
+					if d:IsA("TextLabel") and d.Visible and (not gui or not d:IsDescendantOf(gui)) then
+						local txt = tostring(d.Text or "")
+						local ltxt = lower(txt)
+						if not beforeTexts[txt] and ltxt:find("berhasil", 1, true) then
+							return true, txt
+						end
+					end
+				end
+			end
+
+			task.wait(0.15)
+		end
+		return false, "Lanjut setelah tunggu respon map"
+	end
+
+	function Hub.AutoSummitFix:CollectTargets()
+		table.clear(self.Nodes)
+		local checkpoints = {}
+		local summits = {}
+		local seenPos = {}
+		local seenCpOrder = {}
+
+		for _, desc in ipairs(Workspace:GetDescendants()) do
+			if not inPlayerChar(desc) and not inCharacter(desc) and not (gui and desc:IsDescendantOf(gui)) then
+				if desc:IsA("BasePart") or desc:IsA("Model") or desc:IsA("Attachment") or desc:IsA("SpawnLocation") then
+					local nameStr = tostring(desc.Name or "")
+					local parentStr = desc.Parent and tostring(desc.Parent.Name or "") or ""
+					local isSummit = isSummitName(nameStr, parentStr)
+					local stepNum, hasExplicit = extractExplicitCpNumber(nameStr, parentStr)
+					local hasTouch = desc:FindFirstChildWhichIsA("TouchTransmitter", true) ~= nil
+					local hasPrompt = desc:FindFirstChildWhichIsA("ProximityPrompt", true) ~= nil
+
+					local isValidTarget = false
+					if isSummit and not hasDecorOrTreeNoise(nameStr, parentStr) then
+						isValidTarget = true
+					elseif hasExplicit and stepNum and stepNum > 0 and stepNum < 999999 and not isCpDecor(nameStr, parentStr) then
+						isValidTarget = true
+					elseif (hasTouch or hasPrompt) and not hasDecorOrTreeNoise(nameStr, parentStr) then
+						local lname = lower(nameStr)
+						local pname = lower(parentStr)
+						if lname:find("cp", 1, true) or lname:find("check", 1, true) or lname:find("stage", 1, true) or pname:find("cp", 1, true) or pname:find("check", 1, true) or pname:find("stage", 1, true) then
+							isValidTarget = true
+						end
+					end
+
+					if isValidTarget then
+						local pos, cf = getObjPosCFrame(desc)
+						if pos and cf and pos.Magnitude > 1 and pos.Magnitude < 100000 then
+							local dup = false
+							for _, prev in ipairs(seenPos) do
+								if (prev - pos).Magnitude < 6 then
+									dup = true
+									break
+								end
+							end
+							if stepNum and seenCpOrder[stepNum] then
+								dup = true
+							end
+							if not dup then
+								table.insert(seenPos, pos)
+								if stepNum then
+									seenCpOrder[stepNum] = true
+								end
+								local item = {
+									obj = desc,
+									name = nameStr,
+									pos = pos,
+									cf = cf,
+									order = stepNum or 999999,
+									isSummit = isSummit and true or false,
+								}
+								if isSummit then
+									table.insert(summits, item)
+								else
+									table.insert(checkpoints, item)
 								end
 							end
 						end
 					end
-				end)
-				-- 2. Hapus GameplayPaused UI di PlayerGui jika ada
-				pcall(function()
-					local gp = PG and PG:FindFirstChild("GameplayPaused")
-					if gp and gp:IsA("ScreenGui") then gp.Enabled = false end
-				end)
+				end
 			end
+		end
+
+		table.sort(checkpoints, function(a, b)
+			if a.order ~= b.order then
+				return a.order < b.order
+			end
+			if math.abs(a.pos.Y - b.pos.Y) > 4 then
+				return a.pos.Y < b.pos.Y
+			end
+			return a.name < b.name
+		end)
+
+		table.sort(summits, function(a, b)
+			if math.abs(a.pos.Y - b.pos.Y) > 8 then
+				return a.pos.Y > b.pos.Y
+			end
+			return a.order < b.order
+		end)
+
+		for _, cp in ipairs(checkpoints) do
+			table.insert(self.Nodes, cp)
+		end
+		for _, sm in ipairs(summits) do
+			table.insert(self.Nodes, sm)
+		end
+
+		return self.Nodes
+	end
+
+	local function resolveStartIndex(nodes)
+		local cpVal = getCurrentCheckpointValue()
+		if cpVal and cpVal > 0 then
+			for idx, node in ipairs(nodes) do
+				if not node.isSummit and node.order >= (cpVal + 1) then
+					return idx
+				end
+			end
+		end
+
+		local root = getCharRoot()
+		if root then
+			local nearestIdx = 1
+			local bestDist = math.huge
+			for idx, node in ipairs(nodes) do
+				if node.pos then
+					local d = (root.Position - node.pos).Magnitude
+					if d < bestDist then
+						bestDist = d
+						nearestIdx = idx
+					end
+				end
+			end
+			if bestDist < 24 and nearestIdx < #nodes then
+				return nearestIdx + 1
+			end
+		end
+
+		return 1
+	end
+
+	local function touchParts(center)
+		local params = OverlapParams.new()
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		params.FilterDescendantsInstances = { LP.Character }
+		local list = {}
+		for _, p in ipairs(Workspace:GetPartBoundsInBox(CFrame.new(center), Vector3.new(50, 40, 50), params)) do
+			local name = string.lower(p:GetFullName())
+			if p:FindFirstChildWhichIsA("TouchTransmitter")
+				and not (name:find("kill") or name:find("lava") or name:find("damage") or name:find("reset") or name:find("teleport") or name:find("portal")) then
+				table.insert(list, p)
+			end
+		end
+		table.sort(list, function(a, b) return (a.Position - center).Magnitude < (b.Position - center).Magnitude end)
+		return list
+	end
+
+	-- sensor CP bernomor di seluruh map (nama part atau foldernya)
+	local function numberedSensors(order)
+		local list = {}
+		for _, d in ipairs(Workspace:GetDescendants()) do
+			if d:IsA("TouchTransmitter") and d.Parent and d.Parent:IsA("BasePart") then
+				local obj = d.Parent
+				local context = string.lower(obj:GetFullName())
+				if context:find("check") or context:find("cp") then
+					for _ = 1, 3 do
+						if not obj or obj == Workspace then break end
+						local n = string.lower(obj.Name)
+						local num = n:match("^%s*0*(%d+)%s*$") or n:match("^cp[%s%-_]*0*(%d+)$")
+							or n:match("^checkpoint[%s%-_]*0*(%d+)$") or n:match("^pos[%s%-_]*0*(%d+)$")
+						if num then
+							if tonumber(num) == order then table.insert(list, d.Parent) end
+							break
+						end
+						obj = obj.Parent
+					end
+				end
+			end
+		end
+		return list
+	end
+
+	-- AUTO SCAN RUTE: cari rantai pijakan yang bisa dilompati, lalu jalan (tanpa teleport)
+	local function jumpStats(hum)
+		local g = Workspace.Gravity
+		local v = hum.UseJumpPower and hum.JumpPower or math.sqrt(2 * g * hum.JumpHeight)
+		return v * v / (2 * g) - 0.5, hum.WalkSpeed * (2 * v / g) * 0.85
+	end
+
+	local function scanRoute(start, goal, rise, reach, blocked)
+		local lo, hi = start:Min(goal) - Vector3.new(80, 60, 80), start:Max(goal) + Vector3.new(80, 60, 80)
+		local params = OverlapParams.new()
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		params.FilterDescendantsInstances = { LP.Character }
+		local parts = Workspace:GetPartBoundsInBox(CFrame.new((lo + hi) / 2), hi - lo, params)
+
+		local nodes, grid, size = {}, {}, reach + 2
+		local function key(x, z) return x .. ":" .. z end
+		local function add(p)
+			local id = math.floor(p.X / 2) .. "," .. math.floor(p.Y / 2) .. "," .. math.floor(p.Z / 2)
+			if blocked[id] or #nodes >= 6000 then return end
+			table.insert(nodes, { p = p, id = id })
+			local k = key(math.floor(p.X / size), math.floor(p.Z / size))
+			grid[k] = grid[k] or {}
+			table.insert(grid[k], #nodes)
+		end
+		add(start - Vector3.new(0, 3, 0))
+		for n, part in ipairs(parts) do
+			local name = string.lower(part.Name)
+			if part.CanCollide and not (name:find("kill") or name:find("lava") or name:find("damage"))
+				and not part:IsA("Terrain") then
+				local cf = part.CFrame
+				if cf.UpVector.Y <= 0.6 then
+					-- pijakan miring/bulat: pakai titik paling atas
+					local h = (math.abs(cf.RightVector.Y) * part.Size.X + math.abs(cf.UpVector.Y) * part.Size.Y + math.abs(cf.LookVector.Y) * part.Size.Z) / 2
+					add(part.Position + Vector3.new(0, h, 0))
+				else
+				local sz = part.Size
+				local nx, nz = math.clamp(math.ceil(sz.X / 6), 1, 12), math.clamp(math.ceil(sz.Z / 6), 1, 12)
+				for ix = 1, nx do
+					for iz = 1, nz do
+						add(part.CFrame:PointToWorldSpace(Vector3.new(((ix - 0.5) / nx - 0.5) * sz.X, sz.Y / 2, ((iz - 0.5) / nz - 0.5) * sz.Z)))
+					end
+				end
+				end
+			end
+			if n % 500 == 0 then task.wait() end
+		end
+
+		local sight = RaycastParams.new()
+		sight.FilterType = Enum.RaycastFilterType.Exclude
+		sight.FilterDescendantsInstances = { LP.Character }
+		sight.RespectCanCollide = true
+		local cost, from, open, done = { [1] = 0 }, {}, { 1 }, {}
+		local best, bestDist, loops = 1, math.huge, 0
+		while #open > 0 do
+			local oi, score = 1, math.huge
+			for i, id in ipairs(open) do
+				local f = cost[id] + (nodes[id].p - goal).Magnitude
+				if f < score then oi, score = i, f end
+			end
+			local cur = table.remove(open, oi)
+			if not done[cur] then
+				done[cur] = true
+				local p = nodes[cur].p
+				local d = (p - goal).Magnitude
+				if d < bestDist then best, bestDist = cur, d end
+				if d < 8 then break end
+				local cx, cz = math.floor(p.X / size), math.floor(p.Z / size)
+				for x = cx - 1, cx + 1 do
+					for z = cz - 1, cz + 1 do
+						for _, nb in ipairs(grid[key(x, z)] or {}) do
+							local q = nodes[nb].p
+							local up = q.Y - p.Y
+							local flat = Vector3.new(q.X - p.X, 0, q.Z - p.Z).Magnitude
+							local lift = Vector3.new(0, 4.5, 0)
+							if not done[nb] and up <= rise and up >= -25 and flat <= reach
+								and not Workspace:Raycast(p + lift, q - p, sight) then
+								local c = cost[cur] + (q - p).Magnitude
+								if not cost[nb] or c < cost[nb] then
+									cost[nb], from[nb] = c, cur
+									table.insert(open, nb)
+								end
+							end
+						end
+					end
+				end
+				loops += 1
+				if loops % 200 == 0 then task.wait() end
+			end
+		end
+		-- CP jauh: jalan sejauh yang termuat dulu, lalu scan lagi
+		if bestDist > 12 and (start - goal).Magnitude - bestDist < 8 then return nil end
+		local route = {}
+		while best and best ~= 1 do
+			table.insert(route, 1, nodes[best])
+			best = from[best]
+		end
+		return route
+	end
+
+	-- jalan + lompat asli; bantuan lompat pendek hanya kalau tersangkut (tidak terbang)
+	-- melayang mulus: naik, geser di atas rintangan, lalu turun
+	local function fly(surface, active, hover)
+		local RunService = game:GetService("RunService")
+		local root, hum = getCharRoot(), humOf(LP)
+		if not root or not hum or hum.Health <= 0 then return false end
+		local from, to = root.Position, surface + Vector3.new(0, 3.2, 0)
+		local points = { to }
+		if Vector3.new(to.X - from.X, 0, to.Z - from.Z).Magnitude > 14 then
+			local params = RaycastParams.new()
+			params.FilterType = Enum.RaycastFilterType.Exclude
+			params.FilterDescendantsInstances = { LP.Character }
+			params.RespectCanCollide = true
+			local y = math.max(from.Y, to.Y) + 8
+			for _ = 1, 10 do
+				local p = Vector3.new(from.X, y, from.Z)
+				if not Workspace:Raycast(p, Vector3.new(to.X, y, to.Z) - p, params) then break end
+				y += 12
+			end
+			points = { Vector3.new(from.X, y, from.Z), Vector3.new(to.X, y, to.Z), to }
+		end
+
+		root.Anchored = true -- anchor = tidak geter
+		local ok = true
+		for _, goal in ipairs(points) do
+			while ok do
+				local dt = RunService.Heartbeat:Wait()
+				if not active() or not root.Parent or hum.Health <= 0 then ok = false break end
+				local delta = goal - root.Position
+				local step = (tonumber(State.FlyRate) or 150) * math.min(dt, 0.1)
+				if delta.Magnitude <= step then
+					root.CFrame = root.CFrame.Rotation + goal
+					break
+				end
+				local flat = Vector3.new(delta.X, 0, delta.Z)
+				local pos = root.Position + delta.Unit * step
+				root.CFrame = flat.Magnitude > 1 and CFrame.lookAt(pos, pos + flat) or (root.CFrame.Rotation + pos)
+			end
+		end
+		if root.Parent and not (hover and ok) then
+			root.Anchored = false
+			root.AssemblyLinearVelocity = Vector3.zero -- turun supaya sensor tersentuh
+		end
+		task.wait(0.25)
+		return ok
+	end
+
+	local function walkHop(surface, active)
+		local root, hum = getCharRoot(), humOf(LP)
+		if not root or not hum or hum.Health <= 0 then return false end
+		root.Anchored = false
+		local started = os.clock()
+		hum:MoveTo(surface)
+		while os.clock() - started < 2.2 do
+			if not active() or hum.Health <= 0 then return false end
+			local d = surface - root.Position
+			local flat = Vector3.new(d.X, 0, d.Z)
+			local onFloor = hum.FloorMaterial ~= Enum.Material.Air
+			if flat.Magnitude < 2.5 and d.Y > -7 and onFloor then return true end
+			if onFloor then
+				local params = RaycastParams.new()
+				params.FilterType = Enum.RaycastFilterType.Exclude
+				params.FilterDescendantsInstances = { LP.Character }
+				local ahead = root.Position + (flat.Magnitude > 0.1 and flat.Unit * 2.5 or Vector3.zero)
+				local gap = flat.Magnitude > 3 and not Workspace:Raycast(ahead, Vector3.new(0, -7, 0), params)
+				local stuck = os.clock() - started > 0.6 and root.AssemblyLinearVelocity.Magnitude < 2
+				if gap or stuck or (d.Y > -0.5 and flat.Magnitude < 7) then hum.Jump = true end
+			end
+			task.wait()
+		end
+		local from, to = root.Position, surface + Vector3.new(0, 3.2, 0)
+		if (to - from).Magnitude > 28 then return false end
+		local height = math.max(3, (to - from).Magnitude * 0.25)
+		local dur = math.max(0.15, (to - from).Magnitude / 60)
+		local t = 0
+		while t < dur do
+			if not active() or not root.Parent then return false end
+			t += game:GetService("RunService").Heartbeat:Wait()
+			local k = math.min(t / dur, 1)
+			root.CFrame = root.CFrame.Rotation + (from:Lerp(to, k) + Vector3.new(0, 4 * height * k * (1 - k), 0))
+			root.AssemblyLinearVelocity = Vector3.zero
+		end
+		task.wait(0.15)
+		return true
+	end
+
+	local function hop(surface, active)
+		if State.FlyMode then return fly(surface, active) end
+		return walkHop(surface, active)
+	end
+
+	-- jalan sejauh mungkin lewat pijakan menuju satu titik
+	local function travel(goal, active, blocked)
+		local root, hum = getCharRoot(), humOf(LP)
+		if not root or not hum then return false end
+		if State.FlyMode or (goal + Vector3.new(0, 3, 0) - root.Position).Magnitude < 8 then return hop(goal, active) end
+		local rise, reach = jumpStats(hum)
+		local route = scanRoute(root.Position, goal, rise, reach, blocked)
+		if not route then
+			local path = game:GetService("PathfindingService"):CreatePath({ AgentCanJump = true, AgentCanClimb = true, WaypointSpacing = 5 })
+			local ok = pcall(function() path:ComputeAsync(root.Position, goal) end)
+			if ok and path.Status == Enum.PathStatus.Success then
+				route = {}
+				for _, wp in ipairs(path:GetWaypoints()) do table.insert(route, { p = wp.Position }) end
+			end
+		end
+		if not route or #route == 0 then return false end
+		for _, wp in ipairs(route) do
+			if not hop(wp.p, active) then
+				if wp.id then blocked[wp.id] = true end
+				return false
+			end
+		end
+		return true
+	end
+
+	-- angka CP di layar game, contoh "CP 7/40" -> 7, 40
+	local function mapProgress()
+		local function clean(t) return string.lower((t:gsub("<[^>]->", ""))) end
+		for _, d in ipairs(PG:GetDescendants()) do
+			if d:IsA("TextLabel") and clean(d.Text):match("^%s*cp") then
+				local text = clean(d.Text)
+				local cur, total = text:match("^%s*cp%s*:?%s*(%d+)%s*/%s*(%d+)")
+				if not cur then
+					cur = text:match("^%s*cp%s*:?%s*(%d+)%s*$")
+					for _, sib in ipairs(d.Parent:GetDescendants()) do
+						if cur and sib:IsA("TextLabel") then total = total or clean(sib.Text):match("^%s*/%s*(%d+)") end
+					end
+				end
+				if cur and total then return tonumber(cur), tonumber(total) end
+			end
+		end
+		return nil, nil
+	end
+
+	local function currentCp()
+		return getCurrentCheckpointValue() or (mapProgress())
+	end
+
+	-- kalau CP belum terhitung: datangi sensor & area sekitarnya sampai masuk
+	local function sweepCheckpoint(node, isDone, active)
+		local center = node.pos
+		-- injak seperti pemain: jalan bolak-balik + lompat di sekitar CP
+		for _, off in ipairs({ Vector3.zero, Vector3.new(5, 0, 0), Vector3.new(-5, 0, 0), Vector3.new(0, 0, 5), Vector3.new(0, 0, -5) }) do
+			local hum, r = humOf(LP), getCharRoot()
+			if not active() or not hum or not r then return false end
+			r.Anchored = false
+			hum:MoveTo(center + off)
+			local started = os.clock()
+			while active() and os.clock() - started < 0.8 do
+				if isDone() then return true end
+				local d = r.Position - (center + off)
+				if Vector3.new(d.X, 0, d.Z).Magnitude < 2 then break end
+				task.wait(0.05)
+			end
+			hum.Jump = true
+			task.wait(0.5)
+			if isDone() then return true end
+		end
+		local spots = {}
+		local root = getCharRoot()
+		local sensors = numberedSensors(node.order)
+		for _, p in ipairs(touchParts(center)) do table.insert(sensors, p) end
+		for _, p in ipairs(sensors) do
+			if typeof(firetouchinterest) == "function" and root then
+				pcall(function()
+					firetouchinterest(root, p, 0)
+					task.wait()
+					firetouchinterest(root, p, 1)
+				end)
+				task.wait(0.15)
+				if isDone() then return true end
+			end
+			table.insert(spots, p.Position + Vector3.new(0, p.Size.Y / 2, 0))
+		end
+		for _, r in ipairs({ 4, 8 }) do
+			for i = 0, 7 do
+				local ang = i * math.pi / 4
+				local hit = Workspace:Raycast(center + Vector3.new(math.cos(ang) * r, 10, math.sin(ang) * r), Vector3.new(0, -30, 0))
+				if hit then table.insert(spots, hit.Position) end
+			end
+		end
+		for _, spot in ipairs(spots) do
+			if not hop(spot, active) then return false end
+			task.wait(0.1)
+			if isDone() then return true end
+		end
+		return false
+	end
+
+	-- titik injak CP yang asli (bagian yang punya sensor sentuh, bukan tiang/hiasan)
+	local function touchPoint(node)
+		if not node.isSummit and node.order < 999999 then
+			local best, bestDist = nil, math.huge
+			local anchor = node.pos
+			for _, p in ipairs(numberedSensors(node.order)) do
+				local d = (p.Position - anchor).Magnitude
+				if d < bestDist then best, bestDist = p, d end
+			end
+			if best then return best.Position + Vector3.new(0, best.Size.Y / 2, 0) end
+		end
+		local own = node.obj
+		if own and own.Parent then
+			local list = own:GetDescendants()
+			table.insert(list, 1, own)
+			for _, p in ipairs(list) do
+				if p:IsA("BasePart") and p:FindFirstChildWhichIsA("TouchTransmitter") then
+					return p.Position + Vector3.new(0, p.Size.Y / 2, 0)
+				end
+			end
+		end
+		return node.pos
+	end
+
+	function Hub.AutoSummitFix:MoveToNode(node)
+		local sid = self.SessionId
+		local function active()
+			return Hub.Running and State.AutoCheckpoint and self.SessionId == sid
+		end
+		local blocked = {}
+		for _ = 1, 8 do
+			if not active() then return false end
+			if not alive(LP) then
+				repeat task.wait(0.5) until not active() or alive(LP)
+				task.wait(1)
+			end
+			local goal = touchPoint(node)
+			local arrived = travel(goal, active, blocked)
+			local root = getCharRoot()
+			if arrived and root and (root.Position - goal).Magnitude < 10 then return true end
+		end
+		return false
+	end
+
+	-- susuri pijakan dari CP terakhir sampai CP berikutnya termuat (tidak ke langit kosong)
+	local function followTrail(origin, key, active)
+		local root = getCharRoot()
+		if not root then return false end
+		origin = origin or root.Position
+		if (root.Position - origin).Magnitude > 40 and not hop(origin, active) then return false end
+
+		local visited = {}
+		local function cell(p) return math.floor(p.X / 12) .. "," .. math.floor(p.Y / 12) .. "," .. math.floor(p.Z / 12) end
+		local params = OverlapParams.new()
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		params.FilterDescendantsInstances = { LP.Character }
+		params.RespectCanCollide = true
+
+		for _ = 1, 80 do
+			if not active() then return false end
+			for _, n in ipairs(Hub.AutoSummitFix:CollectTargets()) do
+				if not n.isSummit and n.order == key then return true end
+			end
+			root = getCharRoot()
+			if not root then return false end
+			local here = root.Position - Vector3.new(0, 3, 0)
+			visited[cell(here)] = true
+			local out = Vector3.new(here.X - origin.X, 0, here.Z - origin.Z)
+			local ahead = here + (out.Magnitude > 1 and out.Unit * 18 or Vector3.zero)
+
+			local best, bestScore = nil, math.huge
+			for _, part in ipairs(Workspace:GetPartBoundsInRadius(here, 45, params)) do
+				if not part:IsA("Terrain") then
+					local lp = part.CFrame:PointToObjectSpace(ahead)
+					local half = part.Size / 2
+					local top = part.CFrame:PointToWorldSpace(Vector3.new(
+						math.clamp(lp.X, -half.X, half.X), half.Y, math.clamp(lp.Z, -half.Z, half.Z)))
+					local d = (top - here).Magnitude
+					if not visited[cell(top)] and d > 5 and d < 45 and math.abs(top.Y - here.Y) < 20 then
+						-- utamakan yang dekat dan makin jauh dari CP asal
+						local gain = (top - origin).Magnitude - (here - origin).Magnitude
+						local score = d - gain * 1.5
+						if score < bestScore then best, bestScore = top, score end
+					end
+				end
+			end
+			if not best then return false end
+			visited[cell(best)] = true
+			if not hop(best, active) then return false end
+		end
+		return false
+	end
+
+	function Hub.AutoSummitFix:Start()
+		if typeof(enableAutoSummitProtections) == "function" then pcall(enableAutoSummitProtections) end
+		self.SessionId += 1
+		local sid = self.SessionId
+		self.Running = true
+		self.ElapsedSeconds = 0
+		local function active()
+			return Hub.Running and State.AutoCheckpoint and self.SessionId == sid
+		end
+		local function note(kind, text)
+			pcall(setStatus, text)
+			pcall(Notify, { title = "Auto Summit", key = "verx_autosummit_live", dur = 3, lines = { { kind, text } } })
+		end
+		local function stop(kind, text)
+			State.AutoCheckpoint = false
+			save()
+			note(kind, text)
+		end
+
+		task.spawn(function()
+			-- mulai dari CP 1, atau lanjut dari CP user sekarang
+			local done = currentCp()
+			if not done then
+				-- map tanpa angka CP di leaderboard: pakai CP terdekat dari avatar
+				local root, best = getCharRoot(), 40
+				done = 0
+				for _, n in ipairs(self:CollectTargets()) do
+					if root and not n.isSummit and n.order < 999999 and (n.pos - root.Position).Magnitude < best then
+						best, done = (n.pos - root.Position).Magnitude, n.order
+					end
+				end
+			end
+			local _, maxTotal = mapProgress()
+			if maxTotal and done >= maxTotal then
+				local root = getCharRoot()
+				for _, n in ipairs(self:CollectTargets()) do
+					if n.isSummit and root and (n.pos - root.Position).Magnitude > 200 then done = 0 end
+				end
+			end
+			note("info", done > 0 and ("Lanjut dari CP " .. done) or "Mulai dari CP 1")
+			local lastPos, searched = nil, {}
+			local fails, rounds = {}, {}
+			while active() do
+				-- leaderboard lebih kecil = ada CP terlewat, ulang dari sana
+				local cur = currentCp()
+				if cur and cur < done then
+					note("warn", "CP " .. (cur + 1) .. " terlewat, kembali")
+					done = cur
+				end
+				local nodes = self:CollectTargets()
+				local nextCp, summit, maxCp = nil, nil, 0
+				for _, n in ipairs(nodes) do
+					if n.isSummit then
+						if not summit or n.pos.Y > summit.pos.Y then summit = n end
+					elseif n.order < 999999 then
+						maxCp = math.max(maxCp, n.order)
+						if n.order > done and (not nextCp or n.order < nextCp.order) then nextCp = n end
+					end
+				end
+
+				local _, total = mapProgress()
+				if total then maxCp = math.max(maxCp, total) end
+
+				-- CP berikutnya belum termuat: jalan maju mengikuti pijakan sampai muncul
+				local missing = (nextCp and nextCp.order > done + 1) or (not nextCp and total and done < total)
+					or (not nextCp and not summit)
+				if missing then
+					local key = done + 1
+					searched[key] = (searched[key] or 0) + 1
+					if searched[key] > 2 then
+						stop("warn", "CP " .. key .. " tidak ditemukan. Jalan sedikit ke arahnya, lalu nyalakan lagi")
+						break
+					end
+					note("info", "Mencari CP " .. key .. (total and ("/" .. total) or "") .. "...")
+					local origin = lastPos
+					for _, n in ipairs(nodes) do
+						if not n.isSummit and n.order == done then origin = n.pos end
+					end
+					if not followTrail(origin, key, active) and active() then
+						if origin then hop(origin, active) end
+						stop("warn", "Jalur ke CP " .. key .. " tidak ketemu. Dekati CP " .. key .. ", lalu nyalakan lagi")
+						break
+					end
+					task.wait(0.5)
+					continue
+				end
+
+				local node = nextCp or summit
+				if not node then
+					stop("warn", "CP berikutnya dan summit belum ditemukan")
+					break
+				end
+				local label = nextCp and ("CP " .. node.order .. "/" .. (total or "?")) or "Summit"
+				note("info", "Menuju " .. label)
+
+				local registered = false
+				local prev = currentCp()
+				local before = snapshotMapCpTexts()
+				if self:MoveToNode(node) then
+					if not nextCp or prev == nil or prev >= node.order then
+						registered = true
+					else
+						registered = waitForMapCpNotification(prev, before, self.MapConfirmTimeout, sid)
+						if not registered then
+							note("warn", label .. " belum terhitung (leaderboard: " .. tostring(currentCp()) .. "), diinjak ulang...")
+							registered = sweepCheckpoint(node, function()
+								local v = currentCp()
+								return v ~= nil and v > prev
+							end, active)
+						end
+					end
+				end
+				if not active() then break end
+				if not registered then
+					fails[node.order] = (fails[node.order] or 0) + 1
+					if nextCp and fails[node.order] <= 4 then
+						note("warn", "Cari ulang sensor " .. label)
+						task.wait(0.5)
+						continue
+					end
+					stop("warn", label .. " gagal dicapai/terhitung, berhenti agar tidak terlewat")
+					break
+				end
+				if not nextCp then
+					local r, obj = getCharRoot(), node.obj
+					if r and obj and obj.Parent and typeof(firetouchinterest) == "function" then
+						local list = obj:GetDescendants()
+						table.insert(list, obj)
+						for _, p in ipairs(list) do
+							if p:IsA("BasePart") and p:FindFirstChildWhichIsA("TouchTransmitter") then
+								pcall(function() firetouchinterest(r, p, 0) task.wait() firetouchinterest(r, p, 1) end)
+							end
+						end
+					end
+					if not State.AutoReplay then
+						stop("ok", "Sampai di summit")
+						break
+					end
+
+					-- diam 5 menit di summit
+					local untilTime, lastShown = os.clock() + 300, nil
+					local atSummit, leftAlready = currentCp(), false
+					while active() and State.AutoReplay and os.clock() < untilTime do
+						local r, v = getCharRoot(), currentCp()
+						-- user sudah balik sendiri ke basecamp
+						if (atSummit and v and v < atSummit) or (r and alive(LP) and (r.Position - node.pos).Magnitude > 200) then
+							leftAlready = true
+							break
+						end
+						local left = math.ceil(untilTime - os.clock())
+						local shown = math.ceil(left / 30)
+						if shown ~= lastShown then
+							lastShown = shown
+							note("ok", string.format("Di summit, balik ke lobby %d:%02d lagi", math.floor(left / 60), left % 60))
+						end
+						task.wait(1)
+					end
+					if not active() then break end
+					if not State.AutoReplay then
+						stop("ok", "Auto Replay dimatikan, berhenti di summit")
+						break
+					end
+
+					-- balik ke lobby: tombol game -> part lobby/reset -> respawn
+					note("info", "Balik ke lobby...")
+					local before = currentCp()
+					local function wentBack()
+						task.wait(3)
+						local r, v = getCharRoot(), currentCp()
+						return (before and v and v < before) or (r and (r.Position - node.pos).Magnitude > 150)
+					end
+					local back = leftAlready
+					Hub.SummitResetting = true
+					for _, d in ipairs(PG:GetDescendants()) do
+						if not back and d:IsA("GuiButton") and d.Visible and d.AbsoluteSize.X > 2 then
+							local t = string.lower(d.Name .. " " .. (d:IsA("TextButton") and d.Text or ""))
+							for _, c in ipairs(d:GetDescendants()) do
+								if c:IsA("TextLabel") then t = t .. " " .. string.lower(c.Text) end
+							end
+							if not (t:find("r$", 1, true) or t:find("robux", 1, true) or t:find("skip", 1, true))
+								and (t:find("lobby", 1, true) or t:find("basecamp", 1, true) or t:find("back to start", 1, true) or t:find("ulang dari awal", 1, true)) then
+								pcall(fireGuiButton, d)
+								back = wentBack()
+							end
+						end
+					end
+					if not back then
+						for _, p in ipairs(Workspace:GetPartBoundsInRadius(node.pos, 80)) do
+							local n = string.lower(p.Name .. " " .. p.Parent.Name)
+							if not back and p:FindFirstChildWhichIsA("TouchTransmitter")
+								and (n:find("lobby", 1, true) or n:find("basecamp", 1, true) or n:find("reset", 1, true) or n:find("kembali", 1, true)) then
+								hop(p.Position, active)
+								local r = getCharRoot()
+								if r and typeof(firetouchinterest) == "function" then
+									pcall(function() firetouchinterest(r, p, 0) task.wait() firetouchinterest(r, p, 1) end)
+								end
+								back = wentBack()
+							end
+						end
+					end
+					if not back and active() then
+						local hum = humOf(LP)
+						if hum then hum.Health = 0 end
+						local ch = LP.Character
+						if ch then ch:BreakJoints() end
+						repeat task.wait(0.5) until not active() or (LP.Character ~= ch and alive(LP))
+						back = wentBack()
+					end
+					Hub.SummitResetting = false
+					if not active() then break end
+					if not back then
+						stop("warn", "Tidak bisa balik ke lobby di map ini. Balik manual, lalu nyalakan lagi")
+						break
+					end
+					done, lastPos = currentCp() or 0, nil
+					local _, maxTotal = mapProgress()
+					if maxTotal and done >= maxTotal then done = 0 end
+					self.Nodes = {} -- paksa scan ulang sensor
+					searched, fails, rounds = {}, {}, {}
+					note("ok", "Lanjut Auto Summit lagi")
+					continue
+				end
+				done, lastPos = node.order, node.pos
+				task.wait(0.05)
+			end
+			if self.SessionId == sid then self.Running = false end
+		end)
+	end
+
+	function Hub.AutoSummitFix:Stop()
+		self.SessionId += 1
+		self.Running = false
+	end
+end)()
+
+function startAutoCheckpointSequence()
+	if Hub and Hub.AutoSummitFix then
+		Hub.AutoSummitFix:Start()
+	end
+end
+
+---------------------------------------------------------------------
+-- REKAM & PUTAR RUTE (avatar jalan/lompat/panjat mengikuti rekaman)
+---------------------------------------------------------------------
+State.RecordRoute = false
+Hub.Route = { Points = {}, RecId = 0 }
+
+;(function()
+	local RunService = game:GetService("RunService")
+	local Route = Hub.Route
+	local FILE = "VerxRoute_" .. tostring(game.PlaceId) .. ".json"
+
+	local function info(kind, text)
+		pcall(Notify, { title = "Rute Summit", key = "verx_route", dur = 3.5, lines = { { kind, text } } })
+		pcall(setStatus, text)
+	end
+
+	local function nearest(pos)
+		local best, bestDist = 1, math.huge
+		for i, p in ipairs(Route.Points) do
+			local d = (pos - Vector3.new(p[1], p[2], p[3])).Magnitude
+			if d < bestDist then best, bestDist = i, d end
+		end
+		return best, bestDist
+	end
+
+	function Route:Load()
+		if #self.Points > 1 then return true end
+		pcall(function()
+			if readfile and isfile and isfile(FILE) then
+				self.Points = HttpService:JSONDecode(readfile(FILE))
+			end
+		end)
+		return #self.Points > 1
+	end
+
+	function Route:StartRecord()
+		self.RecId += 1
+		local id = self.RecId
+		State.AutoCheckpoint = false
+		self.Points = {}
+		info("ok", "Merekam... jalan dari start sampai summit, lalu matikan toggle")
+		task.spawn(function()
+			local clock, lastChar = 0, LP.Character
+			while Hub.Running and State.RecordRoute and self.RecId == id do
+				local dt = task.wait(0.08)
+				local ch, root, hum = LP.Character, rootOf(LP), humOf(LP)
+				if ch and root and hum and hum.Health > 0 then
+					if ch ~= lastChar then
+						-- habis jatuh/respawn: buang bagian rute yang gagal
+						lastChar = ch
+						task.wait(1)
+						local r = rootOf(LP)
+						if r and #self.Points > 0 then
+							local idx = nearest(r.Position)
+							for i = #self.Points, idx + 1, -1 do self.Points[i] = nil end
+							clock = self.Points[#self.Points][5]
+						end
+					else
+						clock += math.min(dt, 0.2)
+						local p, look = root.Position, root.CFrame.LookVector
+						local st = hum:GetState()
+						local code = 0
+						if st == Enum.HumanoidStateType.Jumping or st == Enum.HumanoidStateType.Freefall then code = 1
+						elseif st == Enum.HumanoidStateType.Climbing then code = 2 end
+						table.insert(self.Points, { p.X, p.Y, p.Z, math.atan2(-look.X, -look.Z), clock, code })
+					end
+				end
+			end
+		end)
+	end
+
+	function Route:StopRecord()
+		self.RecId += 1
+		if #self.Points < 2 then info("warn", "Rute terlalu pendek, tidak disimpan") return end
+		local ok = pcall(function() writefile(FILE, HttpService:JSONEncode(self.Points)) end)
+		info(ok and "ok" or "warn", ok and ("Rute tersimpan (" .. #self.Points .. " titik)") or "Executor tidak bisa simpan file, rute hanya berlaku sesi ini")
+	end
+
+	function Route:Play(sid)
+		local function active()
+			return Hub.Running and State.AutoCheckpoint and Hub.AutoSummitFix.SessionId == sid
+		end
+		local function finish(kind, text)
+			State.AutoCheckpoint = false
+			save()
+			info(kind, text)
+		end
+
+		task.spawn(function()
+			local root, hum = rootOf(LP), humOf(LP)
+			if not root or not hum then return finish("warn", "Karakter belum siap") end
+			local i, dist = nearest(root.Position)
+			if dist > 25 then return finish("warn", "Terlalu jauh dari rute. Berdiri di start / CP dulu") end
+
+			local p = self.Points[i]
+			local first = Vector3.new(p[1], p[2], p[3])
+			local started = os.clock()
+			while active() and (root.Position - first).Magnitude > 4 do
+				if os.clock() - started > 8 then return finish("warn", "Tidak bisa jalan ke awal rute. Berdiri lebih dekat") end
+				hum:MoveTo(first)
+				if os.clock() - started > 1 and root.AssemblyLinearVelocity.Magnitude < 2 then hum.Jump = true end
+				task.wait(0.1)
+			end
+
+			while active() and i < #self.Points do
+				root, hum = rootOf(LP), humOf(LP)
+				if not root or not hum or hum.Health <= 0 then
+					-- tunggu respawn lalu lanjut dari titik rute terdekat
+					repeat task.wait(0.5) until not active() or (alive(LP) and humOf(LP).Health > 0)
+					task.wait(1.5)
+					if not active() then break end
+					local d
+					i, d = nearest(rootOf(LP).Position)
+					if d > 25 then return finish("warn", "Respawn di luar rute, auto summit berhenti") end
+					continue
+				end
+
+				local a, b = self.Points[i], self.Points[i + 1]
+				local from, to = Vector3.new(a[1], a[2], a[3]), Vector3.new(b[1], b[2], b[3])
+				local dur = math.clamp(b[5] - a[5], 0.03, 0.25)
+				local vel = (to - from) / dur
+				local flat = Vector3.new(vel.X, 0, vel.Z)
+
+				if b[6] == 1 and a[6] ~= 1 then hum:ChangeState(Enum.HumanoidStateType.Jumping)
+				elseif b[6] == 2 then hum:ChangeState(Enum.HumanoidStateType.Climbing) end
+
+				local t = 0
+				while t < dur and active() and root.Parent do
+					t += RunService.Heartbeat:Wait()
+					local alpha = math.min(t / dur, 1)
+					local yaw = select(2, CFrame.Angles(0, a[4], 0):Lerp(CFrame.Angles(0, b[4], 0), alpha):ToOrientation())
+					root.CFrame = CFrame.new(from:Lerp(to, alpha)) * CFrame.Angles(0, yaw, 0)
+					root.AssemblyLinearVelocity = vel
+					hum:Move(flat.Magnitude > 1 and flat.Unit or Vector3.zero, false)
+				end
+				i += 1
+			end
+
+			local h = humOf(LP)
+			if h then h:Move(Vector3.zero, false) end
+			if active() then finish("ok", "Sampai di ujung rute (summit)") end
+		end)
+	end
+
+end)()
+
+---------------------------------------------------------------------
+-- AUTO REKAM CP & SUMMIT MAP (tersimpan per map)
+---------------------------------------------------------------------
+;(function()
+	local FILE = "VerxCP2_" .. tostring(game.PlaceId) .. ".json"
+	local db, dirty, count = {}, false, 0
+	pcall(function()
+		if readfile and isfile and isfile(FILE) then db = HttpService:JSONDecode(readfile(FILE)) end
+	end)
+
+	local function put(order, isSummit, pos, name, fromPlayer)
+		local key = isSummit and ("s_" .. math.floor(pos.X / 20) .. "_" .. math.floor(pos.Z / 20))
+			or (order < 999999 and ("cp_" .. order))
+			or ("p_" .. math.floor(pos.X / 8) .. "_" .. math.floor(pos.Y / 8) .. "_" .. math.floor(pos.Z / 8))
+		local old = db[key]
+		-- posisi yang benar-benar diinjak pemain tidak ditimpa hasil scan
+		if old and not fromPlayer then
+			if old.player or (Vector3.new(old.x, old.y, old.z) - pos).Magnitude < 3 then return end
+		end
+		if fromPlayer then needScan = true end
+		db[key] = { x = pos.X, y = pos.Y, z = pos.Z, order = order, summit = isSummit, name = name, player = fromPlayer }
+		dirty = true
+	end
+
+	local scan = Hub.AutoSummitFix.CollectTargets
+	-- scan hanya kalau ada objek CP/summit baru (hasil lama dipakai ulang)
+	local needScan, lastScan = true, 0
+	track(Workspace.DescendantAdded:Connect(function(d)
+		if needScan then return end
+		if d:IsA("TouchTransmitter") or d:IsA("SpawnLocation") then needScan = true return end
+		if d:IsA("BasePart") or d:IsA("Model") or d:IsA("Folder") then
+			local n = string.lower(d.Name)
+			if n:find("check") or n:find("cp") or n:find("summit") or n:find("puncak") or n:find("pos") then needScan = true end
+		end
+	end))
+
+	function Hub.AutoSummitFix:CollectTargets()
+		local age = os.clock() - lastScan
+		if self.Nodes and #self.Nodes > 0 and age < 30 and (not needScan or age < 0.5) then return self.Nodes end
+		needScan, lastScan = false, os.clock()
+		local live = {}
+		for _, n in ipairs(scan(self)) do
+			put(n.order, n.isSummit, n.pos, n.name, false)
+			live[n.order .. tostring(n.isSummit)] = n.obj
+		end
+		local list = {}
+		for _, d in pairs(db) do
+			local pos = Vector3.new(d.x, d.y, d.z)
+			table.insert(list, {
+				obj = live[d.order .. tostring(d.summit)], name = d.name,
+				pos = pos, cf = CFrame.new(pos), order = d.order, isSummit = d.summit,
+			})
+		end
+		table.sort(list, function(a, b)
+			if a.isSummit ~= b.isSummit then return b.isSummit end
+			if a.order ~= b.order then return a.order < b.order end
+			return a.pos.Y < b.pos.Y
+		end)
+		self.Nodes = list
+		return list
+	end
+
+	local function flush()
+		local total = 0
+		for _ in pairs(db) do total += 1 end
+		if dirty then
+			dirty = false
+			pcall(function() writefile(FILE, HttpService:JSONEncode(db)) end)
+		end
+		if total > count then
+			count = total
+			pcall(Notify, { title = "Rekam Map", key = "verx_cpdb", dur = 3, lines = { { "ok", total .. " titik CP/summit terekam" } } })
+		end
+	end
+
+	-- scan berkala: CP jauh baru muncul saat area map termuat
+	task.spawn(function()
+		while Hub.Running do
+			pcall(function() Hub.AutoSummitFix:CollectTargets() end)
+			flush()
+			task.wait(0.5)
 		end
 	end)
-end
 
-function Hub.Unload()
-	Hub.Running = false; Hub.stopFly()
-	if Hub.LoopSoundObj then pcall(function() Hub.LoopSoundObj:Destroy() end) end
-	local customAtm = Lighting:FindFirstChild("VerxHubFogAtmosphere")
-	if customAtm then pcall(function() customAtm:Destroy() end) end
-	local customFogPart = Workspace:FindFirstChild("VerxHubDenseFogPart")
-	if customFogPart then pcall(function() customFogPart:Destroy() end) end
-	for _, p in ipairs(Players:GetPlayers()) do
-		if p.Character then
-			for _, d in ipairs(p.Character:GetDescendants()) do
-				if d:IsA("WeldConstraint") and d.Name == "VerxRealCarryWeld" then pcall(function() d:Destroy() end) end
+	-- catat posisi asli saat leaderstats CP / summit naik
+	task.spawn(function()
+		local last = {}
+		while Hub.Running do
+			local ls, root = LP:FindFirstChild("leaderstats"), rootOf(LP)
+			if ls and root then
+				for _, stat in ipairs(ls:GetChildren()) do
+					local n, v = string.lower(stat.Name), tonumber(stat.Value)
+					local isCp = n == "cp" or n == "stage" or n == "checkpoint"
+					local isSummit = n == "summit" or n == "puncak"
+					if v and (isCp or isSummit) then
+						if last[n] and v > last[n] and not State.AutoCheckpoint then
+							if isCp then put(v, false, root.Position, "CP" .. v, true)
+							else put(999999, true, root.Position, "Summit", true) end
+							flush()
+						end
+						last[n] = v
+					end
+				end
+			end
+			task.wait(0.2)
+		end
+	end)
+end)()
+
+;(function()
+	State.FlyRate = tonumber(State.FlyRate) or 150
+end)()
+
+---------------------------------------------------------------------
+-- MAP SUPPORT: TUKANG PARKIR SIMULATOR
+---------------------------------------------------------------------
+;(function()
+if string.find(string.lower(CurrentMapName), "tukang parkir", 1, true) then
+	State.AutoCheckpoint = false
+	Hub.OnlyTabs = { PkMalakTab = true, PkNegoTab = true, PkHelpTab = true, PkUpgradeTab = true, LiveChat = true, Overview = true, Sistem = true, Teleport = true }
+	Hub.TabNames = { PkMalakTab = "Auto Malak", PkNegoTab = "Nego Mode", PkHelpTab = "Auto Help", PkUpgradeTab = "Auto Upgrade" }
+	createTabButton("PkMalakTab", "Auto Malak", 2, "PkMalakTab")
+	createTabButton("PkNegoTab", "Nego Mode", 3, "PkNegoTab")
+	createTabButton("PkHelpTab", "Auto Help", 4, "PkHelpTab")
+	createTabButton("PkUpgradeTab", "Auto Upgrade", 5, "PkUpgradeTab")
+
+	local own = navHolder:FindFirstAncestorOfClass("ScreenGui")
+	local VIM; pcall(function() VIM = game:GetService("VirtualInputManager") end)
+
+	local function shown(g)
+		if g.AbsoluteSize.X < 2 then return false end
+		while g and g ~= game do
+			if g:IsA("GuiObject") and not g.Visible then return false end
+			if g:IsA("ScreenGui") and (not g.Enabled or g == own) then return false end
+			g = g.Parent
+		end
+		return true
+	end
+
+	local function textOf(obj)
+		local t = obj.Name
+		if obj:IsA("TextButton") or obj:IsA("TextLabel") then t = t .. " " .. obj.Text end
+		for _, d in ipairs(obj:GetDescendants()) do
+			if d:IsA("TextLabel") or d:IsA("TextButton") then t = t .. " " .. d.Text end
+		end
+		return string.lower(t)
+	end
+
+	local function has(text, words)
+		for _, w in ipairs(words) do
+			if text:find(w, 1, true) then return true end
+		end
+		return false
+	end
+
+	-- jangan pernah menekan tombol pembelian Robux
+	local paid = { "r$", "robux", "vip", "2x", "gamepass", "\u{E002}" }
+
+	local robuxNames = { "robux", "gamepass", "premium", "donat", "devproduct", "starterpack" }
+
+	-- teks tombol + teks kartunya (kartu = induk berisi maksimal 2 tombol)
+	local function cardText(b)
+		local t, p = textOf(b), b.Parent
+		for _ = 1, 2 do
+			if not p or not p:IsA("GuiObject") then break end
+			local count = 0
+			for _, d in ipairs(p:GetDescendants()) do
+				if d:IsA("GuiButton") then count += 1 end
+			end
+			if count > 2 then break end
+			t = t .. " " .. textOf(p)
+			p = p.Parent
+		end
+		return t
+	end
+
+	local function isPaid(b)
+		if has(cardText(b), paid) then return true end
+		local p = b
+		while p and p ~= PG do
+			if has(string.lower(p.Name), robuxNames) then return true end
+			p = p.Parent
+		end
+		return false
+	end
+
+	-- beli hanya kalau jelas berharga Rp (uang game)
+	local function rupiah(b)
+		local t = cardText(b)
+		return t:find("%f[%a]rp%f[%A]") ~= nil
+	end
+
+	local function buttons(words)
+		local list = {}
+		for _, d in ipairs(PG:GetDescendants()) do
+			if d:IsA("GuiButton") and shown(d) then
+				local t = textOf(d)
+				if has(t, words) and not isPaid(d) then table.insert(list, d) end
 			end
 		end
+		return list
 	end
-	for _, c in ipairs(Hub.Conns) do pcall(function() c:Disconnect() end) end
-	pcall(function() gui:Destroy() end)
-end
 
----------------------------------------------------------------------
--- EXTERNAL SCRIPT LOADER (VERX HUB)
----------------------------------------------------------------------
-do
-	local LunovaLoader = { loaded = false }
-	local function runExternalLunovaScript()
-		if LunovaLoader.loaded then return end
-		local okFetch, bodyCode = pcall(function()
-			return game:HttpGet("https://rfccmatlkqyxqsexnolt.supabase.co/storage/v1/object/public/scripts/ad72d541-2f52-40ab-9554-f2ae6a058241/ambatukam.lunova")
-		end)
-		if not okFetch or type(bodyCode) ~= "string" or bodyCode == "" then
-			Notify({ title = "VERX HUB", key = "lunova_err", dur = 4, lines = { { "err", "VERX HUB: Gagal mengambil modul eksternal" } } })
-			return
+	local function click(b)
+		if not b or not b.Parent or isPaid(b) then return end
+		if getconnections then
+			for _, sig in ipairs({ b.Activated, b.MouseButton1Click, b.MouseButton1Down }) do
+				local cons = getconnections(sig)
+				if #cons > 0 then
+					for _, c in ipairs(cons) do pcall(function() c:Fire() end) end
+					return
+				end
+			end
 		end
-		local fn, compileErr = loadstring(bodyCode)
-		if type(fn) ~= "function" then
-			Notify({ title = "VERX HUB", key = "lunova_err", dur = 4, lines = { { "err", "VERX HUB: Gagal kompilasi modul (" .. tostring(compileErr) .. ")" } } })
-			return
+		if VIM then
+			local inset = game:GetService("GuiService"):GetGuiInset()
+			local p = b.AbsolutePosition + b.AbsoluteSize / 2 + inset
+			VIM:SendMouseButtonEvent(p.X, p.Y, 0, true, game, 0)
+			VIM:SendMouseButtonEvent(p.X, p.Y, 0, false, game, 0)
 		end
-		local okRun, runErr = pcall(fn)
-		if not okRun then
-			Notify({ title = "VERX HUB", key = "lunova_err", dur = 4, lines = { { "err", "VERX HUB: Gagal menjalankan modul (" .. tostring(runErr) .. ")" } } })
-			return
-		end
-		LunovaLoader.loaded = true
-		Notify({ title = "VERX HUB", key = "lunova_ok", dur = 3.5, lines = { { "ok", "VERX HUB: Modul tambahan siap digunakan" } } })
 	end
+
+	local function busy()
+		return #buttons({ "priii", "teriak", "minta" }) > 0
+	end
+
+	local used = {}
+	local function doPrompt(words, key)
+		local root, hum = rootOf(LP), humOf(LP)
+		if not root or not hum or busy() then return false end
+		local best, bestPart, dist = nil, nil, 150
+		for _, p in ipairs(Workspace:GetDescendants()) do
+			if p:IsA("ProximityPrompt") and p.Enabled and (not used[p] or os.clock() - used[p] > 8) then
+				local part = p.Parent
+				if part and part:IsA("Attachment") then part = part.Parent end
+				if part and part:IsA("BasePart") and not has(string.lower(p:GetFullName() .. " " .. p.ActionText .. " " .. p.ObjectText), paid) and not has(string.lower(p:GetFullName()), robuxNames) and has(string.lower(p.ActionText .. " " .. p.ObjectText .. " " .. p.Name .. " " .. part.Name), words) then
+					local d = (part.Position - root.Position).Magnitude
+					if d < dist then best, bestPart, dist = p, part, d end
+				end
+			end
+		end
+		if not best then return false end
+		local started = os.clock()
+		while State[key] and Hub.Running and bestPart.Parent and os.clock() - started < 8 do
+			if (bestPart.Position - root.Position).Magnitude <= math.max(best.MaxActivationDistance - 1, 4) then break end
+			hum:MoveTo(bestPart.Position)
+			if os.clock() - started > 1 and root.AssemblyLinearVelocity.Magnitude < 2 then hum.Jump = true end
+			task.wait(0.1)
+		end
+		used[best] = os.clock()
+		if State[key] and fireproximityprompt then fireproximityprompt(best) end
+		return true
+	end
+
+	local function loop(key, delayTime, fn)
+		task.spawn(function()
+			while Hub.Running do
+				if State[key] then pcall(fn) task.wait(delayTime) else task.wait(0.4) end
+			end
+		end)
+	end
+
+	-- SERGAP: tekan PRIIIT saat penanda ada di zona oranye (cadangan: hijau)
+	local ambushStart
+	loop("PkAmbush", 0, function()
+		local b = buttons({ "priii" })[1]
+		if not b then ambushStart = nil task.wait(0.15) return end
+		ambushStart = ambushStart or os.clock()
+		local marker, orange, green
+		for _, g in ipairs(b.Parent.Parent:GetDescendants()) do
+			if g:IsA("GuiObject") and shown(g) and g ~= b and not g:IsDescendantOf(b) then
+				local size = g.AbsoluteSize
+				local h, sat = g.BackgroundColor3:ToHSV()
+				if size.X <= 9 and size.Y >= 8 and g.BackgroundTransparency < 0.9 then marker = g
+				elseif size.Y <= 40 and size.X > 8 and sat > 0.5 and g.BackgroundTransparency < 0.9 then
+					if h > 0.04 and h < 0.13 then orange = g elseif h > 0.2 and h < 0.42 then green = g end
+				end
+			end
+		end
+		local zone = orange or green
+		if marker and zone then
+			local x = marker.AbsolutePosition.X + marker.AbsoluteSize.X / 2
+			if x >= zone.AbsolutePosition.X and x <= zone.AbsolutePosition.X + zone.AbsoluteSize.X then
+				click(b) task.wait(0.8) ambushStart = nil
+			end
+		end
+		if ambushStart and os.clock() - ambushStart > 3 then click(b) ambushStart = nil task.wait(0.5) end
+		task.wait()
+	end)
+
+	local taps = { Aman = 0, Sedang = 2, Serakah = 5 }
+	State.PkNegoMode = taps[State.PkNegoMode] and State.PkNegoMode or "Aman"
+	loop("PkNego", 0.4, function()
+		local ask = buttons({ "minta" })[1]
+		if not ask then return end
+		local plus
+		for _, d in ipairs(ask.Parent.Parent:GetDescendants()) do
+			if d:IsA("GuiButton") and shown(d) and string.find(textOf(d), "+", 1, true) then plus = d end
+		end
+		for _ = 1, taps[State.PkNegoMode] do click(plus) task.wait(0.1) end
+		click(ask)
+		task.wait(1)
+	end)
+
+	loop("PkChase", 0.08, function() click(buttons({ "teriak" })[1]) end)
+	loop("PkMalak", 0.6, function() doPrompt({ "malak", "parkir", "tagih", "peluit", "bayar" }, "PkMalak") end)
+	loop("PkHelp", 0.6, function() doPrompt({ "bantu", "tolong", "help", "dorong" }, "PkHelp") end)
+
+	loop("PkCollect", 0.7, function()
+		click(buttons({ "ambil" })[1])
+		local root = rootOf(LP)
+		if not root then return end
+		for _, p in ipairs(Workspace:GetPartBoundsInRadius(root.Position, 35)) do
+			if p:FindFirstChildWhichIsA("TouchTransmitter") and has(string.lower(p:GetFullName()), { "uang", "duit", "money", "cash", "coin", "koin", "drop" }) and firetouchinterest then
+				firetouchinterest(root, p, 0)
+				firetouchinterest(root, p, 1)
+			end
+		end
+		doPrompt({ "ambil", "pungut", "uang", "koin" }, "PkCollect")
+	end)
+
+	loop("PkBuy", 2, function()
+		if busy() then return end
+		local buy = buttons({ "beli", "upgrade rp" })
+		if #buy == 0 then click(buttons({ "upgrade" })[1]) return end
+		for _, b in ipairs(buy) do
+			if rupiah(b) then click(b) task.wait(0.3) end
+		end
+	end)
+
+	loop("PkStick", 3, function()
+		if busy() then return end
+		local best, order = nil, -math.huge
+		for _, b in ipairs(buttons({ "beli", "pakai", "equip" })) do
+			local row = textOf(b.Parent)
+			local y = b.AbsolutePosition.Y * 10000 + b.AbsolutePosition.X
+			local free = has(textOf(b), { "pakai", "equip" }) and not has(textOf(b), { "beli" })
+			if has(row, { "tongkat", "stick" }) and (free or rupiah(b)) and y > order then best, order = b, y end
+		end
+		click(best)
+	end)
+
+	local function toggle(tab, title, desc, key, order)
+		State[key] = State[key] or false
+		addToggle(tab, title, desc, key, order, nil, "All")
+	end
+	toggle("PkMalakTab", "Auto Malak", "Datangi pelanggan parkir terdekat", "PkMalak", 40.1)
+	toggle("PkMalakTab", "Auto Collect", "Ambil uang dan hadiah", "PkCollect", 40.2)
+	toggle("PkMalakTab", "Auto Ambush", "Tekan PRIIIT di zona yang tepat", "PkAmbush", 40.3)
+	toggle("PkMalakTab", "Auto Negotiate", "Tekan MINTA sesuai Nego Mode", "PkNego", 40.4)
+	toggle("PkMalakTab", "Auto Chase", "Spam TERIAK saat mengejar", "PkChase", 40.5)
+	toggle("PkHelpTab", "Auto Help", "Datangi dan bantu yang butuh", "PkHelp", 41.1)
+	toggle("PkUpgradeTab", "Auto Buy Upgrade", "Beli upgrade dengan uang game", "PkBuy", 42.1)
+	toggle("PkUpgradeTab", "Auto Best Tongkat/Stick", "Buka menu tongkat, lalu beli/pakai yang terbawah", "PkStick", 42.2)
+
+	addSectionHeader("PkNegoTab", "Nego Mode", 43, "All")
+	local modeButtons = {}
+	local function renderModes()
+		for name, b in pairs(modeButtons) do
+			b.Text = (State.PkNegoMode == name and "[ AKTIF ]  " or "") .. name
+		end
+	end
+	for i, name in ipairs({ "Aman", "Sedang", "Serakah" }) do
+		local b = addButton("PkNegoTab", 43 + i / 10, name, "All")
+		modeButtons[name] = b
+		track(b.MouseButton1Click:Connect(function()
+			State.PkNegoMode = name
+			save()
+			renderModes()
+		end))
+	end
+	renderModes()
+
+	-- data map untuk menyempurnakan fitur
+	local scan = addButton("PkMalakTab", 40.9, "Scan Map (simpan data game)", "All")
+	track(scan.MouseButton1Click:Connect(function()
+		local out = {}
+		for _, d in ipairs(game:GetDescendants()) do
+			pcall(function()
+				if d:IsA("ProximityPrompt") then table.insert(out, "PROMPT " .. d:GetFullName() .. " | " .. d.ActionText .. " | " .. d.ObjectText)
+				elseif d:IsA("RemoteEvent") or d:IsA("RemoteFunction") then table.insert(out, "REMOTE " .. d:GetFullName())
+				elseif d:IsA("GuiButton") and d:IsDescendantOf(PG) and shown(d) then table.insert(out, "BUTTON " .. d:GetFullName() .. " | " .. textOf(d)) end
+			end)
+		end
+		local ok = pcall(function() writefile("VERX_scan_parkir.txt", table.concat(out, "\n")) end)
+		pcall(Notify, { title = "Scan Map", key = "verx_scan", dur = 4, lines = { { ok and "ok" or "warn", ok and "Tersimpan: VERX_scan_parkir.txt" or "Executor tidak mendukung writefile" } } })
+	end))
+
+	navButtons.Teleport.btn.LayoutOrder = 6
+	activeTab = "PkMalakTab"
+	refreshView()
+end
+end)()
+;(function()
+	if State.FlyMode == nil then State.FlyMode = true end
+	State.FlyRate = tonumber(State.FlyRate) or 150
+	addToggle("AutoSummitTab", "Mode Terbang", "ON: melayang ke sensor CP/summit. OFF: jalan dan lompat", "FlyMode", 35.706, nil, "All")
+	addSliderControl("AutoSummitTab", "Kecepatan Terbang (stud/detik)", 60, 700, State.FlyRate, 10, 35.708, function(v)
+		State.FlyRate = v; save()
+	end)
+end)()
+;(function()
+	local LINK = "https://discord.gg/2EURDfGZA"
+
+	-- isi lama tab ini disembunyikan dan fiturnya dimatikan
+	for _, row in ipairs(body:GetChildren()) do
+		if row:IsA("GuiObject") and row:GetAttribute("Tab") == "Mode" then
+			row:SetAttribute("Tab", "Tersembunyi")
+			row.Visible = false
+		end
+	end
+	for _, key in ipairs({ "AutoKill", "TeleportPlayerToMe", "FpsShoot", "AutoHide", "AutoShrink", "AutoDetect",
+		"AutoKillHider", "AutoSafeSpot", "AutoCoin", "AutoKillMurder", "AutoGrabGun", "AutoSheriffShoot", "AutoDodgeKnife",
+		"AutoStealEgg", "AutoPlaceEggInPen", "AutoStealFromPlayers", "AutoHatchEggs", "FruitESP", "AutoTrainingTreadmill",
+		"AutoUpgradeTreadmill", "AutoChristmasEvent", "AutoBuyChristmasEvent", "AutoBuyTrail", "AutoUpgradePen",
+		"AutoClaimIndex", "AutoStealIndex", "AutoClaimGameRewards" }) do
+		State[key] = false
+	end
+
+	addSectionHeader("Mode", "Media Sosial", 10, "All")
+	local button = addButton("Mode", 10.1, "Discord  |  Salin link server", "All")
+	button.Size = UDim2.new(1, 0, 0, 44)
+	local function copy()
+		local ok = setclipboard and pcall(setclipboard, LINK)
+		pcall(Notify, { title = "Discord", key = "verx_discord", dur = 5,
+			lines = { { ok and "ok" or "info", ok and "Link disalin, tempel di browser" or LINK } } })
+	end
+	track(button.MouseButton1Click:Connect(copy))
+	track(addButton("Mode", 10.2, LINK, "All").MouseButton1Click:Connect(copy))
+
+	-- logo resmi: simpan sebagai verx_discord.png di folder workspace executor
+	pcall(function()
+		if getcustomasset and isfile and isfile("verx_discord.png") then
+			local asset = getcustomasset("verx_discord.png")
+			local function logo(parent, size, pos)
+				N("ImageLabel", { Image = asset, BackgroundTransparency = 1, Size = UDim2.fromOffset(size, size),
+					Position = pos, AnchorPoint = Vector2.new(0, 0.5), ScaleType = Enum.ScaleType.Fit, ZIndex = 6 }, parent)
+			end
+			logo(button, 24, UDim2.new(0, 14, 0.5, 0))
+		end
+	end)
+	refreshView()
+end)()
+;(function()
+	local mapName = string.lower(CurrentMapName)
+	local isCart = mapName:find("mega [ck]art") or mapName:find("[ck]art gp") or mapName:find("balapan_final", 1, true)
+	pcall(function()
+		if isCart then writefile("verx_cart_id.txt", tostring(game.GameId))
+		elseif isfile("verx_cart_id.txt") then isCart = readfile("verx_cart_id.txt") == tostring(game.GameId) end
+	end)
+	if not isCart then return end
+	State.AutoCheckpoint = false
+	Hub.OnlyTabs = { McRaceTab = true, Overview = true, Mode = true, Teleport = true, Sistem = true, LiveChat = true }
+	Hub.TabNames = { McRaceTab = "Auto Race" }
+	createTabButton("McRaceTab", "Auto Race", 1, "McRaceTab")
+
+	local function note(text)
+		pcall(Notify, { title = "Mega Cart", key = "verx_cart", dur = 3, lines = { { "info", text } } })
+	end
+
+	local function partOf(obj)
+		if obj:IsA("BasePart") then return obj end
+		return obj:IsA("Model") and (obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart", true)) or nil
+	end
+
+	-- sensor CP 01-22 + GOAL, dan papan panah
+	local function trackSensors()
+		local gates, goal, arrows, seen = {}, nil, {}, {}
+		for _, d in ipairs(Workspace:GetDescendants()) do
+			if d:IsA("BasePart") then
+				local n, pn = string.lower(d.Name), d.Parent and string.lower(d.Parent.Name) or ""
+				if n:find("goal") or n:find("finish") or ((pn:find("goal") or pn:find("finish")) and d:FindFirstChildWhichIsA("TouchTransmitter")) then
+					goal = goal or d
+				elseif n:find("arrow") or n:find("panah") or pn:find("arrow") then
+					table.insert(arrows, d)
+				else
+					local num
+					for _, name in ipairs({ n, pn }) do
+						num = num or name:match("^cp[%s_%-]*0*(%d+)") or name:match("checkpoint[%s_%-]*0*(%d+)")
+							or (pn:find("checkpoint") and name:match("^0*(%d+)$"))
+					end
+					num = tonumber(num)
+					if num and num >= 1 and num <= 22 and not seen[num] then
+						seen[num] = true
+						table.insert(gates, { part = d, num = num })
+					end
+				end
+			end
+		end
+		table.sort(gates, function(a, b) return a.num < b.num end)
+		return gates, goal, arrows
+	end
+
+	local roadColor, roadName
+
+	local function sameRoad(hit)
+		if not hit then return false end
+		local c = hit.Instance:IsA("Terrain") and nil or hit.Instance.Color
+		return hit.Instance.Name == roadName
+			or (c and roadColor and math.abs(c.R - roadColor.R) + math.abs(c.G - roadColor.G) + math.abs(c.B - roadColor.B) < 0.18)
+	end
+
+	-- pilih arah: tetap di aspal, tidak menabrak, mengikuti panah dan CP berikutnya
+	local function steer(body, heading, target, arrows)
+		local params = RaycastParams.new()
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		local ignore = body:GetConnectedParts(true)
+		table.insert(ignore, body)
+		table.insert(ignore, LP.Character)
+		params.FilterDescendantsInstances = ignore
+		params.RespectCanCollide = true
+
+		local pos = body.Position
+		local under = Workspace:Raycast(pos, Vector3.new(0, -14, 0), params)
+		if under and not under.Instance:IsA("Terrain") and (not roadName or State.McOffRoad) then
+			roadName, roadColor = under.Instance.Name, under.Instance.Color
+		end
+
+		local hint
+		for _, a in ipairs(arrows) do
+			if a.Parent and (a.Position - pos).Magnitude < 45 then
+				local look = a.CFrame.LookVector
+				if look:Dot(heading) > 0 then hint = Vector3.new(look.X, 0, look.Z).Unit break end
+			end
+		end
+
+		local want = target and Vector3.new(target.X - pos.X, 0, target.Z - pos.Z).Unit or heading
+		local best, bestScore, bestRoad = heading, -math.huge, 0
+		for deg = -90, 90, 15 do
+			local dir = CFrame.Angles(0, math.rad(deg), 0):VectorToWorldSpace(heading)
+			local road, y = 0, under and under.Position.Y or pos.Y - 3
+			for _, dist in ipairs({ 8, 16, 26, 38 }) do
+				local hit = Workspace:Raycast(Vector3.new(pos.X, y + 10, pos.Z) + dir * dist, Vector3.new(0, -24, 0), params)
+				if not sameRoad(hit) or math.abs(hit.Position.Y - y) > 8 then break end
+				road += 1
+				y = hit.Position.Y
+			end
+			local side = Vector3.new(-dir.Z, 0, dir.X) * 2.5
+			local clear = 30
+			for _, off in ipairs({ Vector3.zero, side, -side }) do
+				local hit = Workspace:Raycast(pos + off, dir * 30, params)
+				if hit and math.abs(hit.Normal.Y) < 0.6 then clear = math.min(clear, (hit.Position - pos - off).Magnitude) end
+			end
+			local score = road * 3 + clear / 8 + dir:Dot(want) * 1.5 + dir:Dot(heading) * 1.5
+				+ (hint and dir:Dot(hint) * 2 or 0)
+			if score > bestScore then best, bestScore, bestRoad = dir, score, road end
+		end
+		State.McOffRoad = bestRoad == 0
+		return best, bestRoad
+	end
+
+	-- cadangan: jejak kemudi kamu sendiri (hanya saat Auto Race mati)
+	local FILE = "verx_cart_lap.json"
+	local trails, total = {}, 0
+	pcall(function()
+		if isfile(FILE) then trails = HttpService:JSONDecode(readfile(FILE)) end
+	end)
+	for _, t in ipairs(trails) do total += #t end
 
 	task.spawn(function()
-		task.wait(0.8)
-		if Hub.Running then pcall(runExternalLunovaScript) end
+		local live, lastSave = {}, os.clock()
+		while Hub.Running do
+			for _, plr in ipairs(Players:GetPlayers()) do
+				local r = rootOf(plr)
+				if r and (plr == LP and not State.McRace) then
+					local p, rec = r.Position, live[plr]
+					local last = rec and rec[#rec]
+					local gap = last and (p - Vector3.new(last[1], last[2], last[3])).Magnitude
+					if not gap or gap > 40 then
+						-- respawn/teleport: mulai jejak baru
+						rec = { { p.X, p.Y, p.Z } }
+						live[plr] = rec
+					elseif gap >= 6 then
+						table.insert(rec, { p.X, p.Y, p.Z })
+						if #rec == 25 then table.insert(trails, rec) total += 25
+						elseif #rec > 25 then total += 1 end
+						if #rec >= 250 then live[plr] = { rec[#rec] } end
+					end
+				end
+			end
+			while total > 30000 and #trails > 1 do total -= #table.remove(trails, 1) end
+			if os.clock() - lastSave > 30 then
+				lastSave = os.clock()
+				pcall(function() writefile(FILE, HttpService:JSONEncode(trails)) end)
+			end
+			task.wait(0.2)
+		end
 	end)
-end
 
-local _, _ = Hub.LogMapStatus(CurrentMapName, Hub.IsSupported)
-if Hub.IsSupported then
-	Notify({ title = "VERX HUB v8.24", dur = 4, lines = {
-		{ "ok", '[VERX HUB] siap digunakan "' .. tostring(CurrentMapName) .. '"' },
-		{ "info", "Pilih tab di bilah kiri • @" .. tostring(LP.Name) },
-	} })
-else
-	Notify({ title = "VERX HUB v8.24", dur = 4.5, lines = {
-		{ "warn", "[VERX HUB] Game belum didukung! PlaceId: " .. tostring(game.PlaceId) },
-		{ "info", "UniverseId: " .. tostring(game.GameId) .. " • @" .. tostring(LP.Name) },
-	} })
+	-- cari jejak terdekat yang searah, lalu bidik titik di depannya
+	local function followTrail(pos, heading, target)
+		local best, bestScore
+		for _, t in ipairs(trails) do
+			for i = 1, #t - 4 do
+				local a, b = t[i], t[i + 3]
+				local dx, dz = a[1] - pos.X, a[3] - pos.Z
+				local d2 = dx * dx + dz * dz
+				if d2 < 900 and math.abs(a[2] - pos.Y) < 14 then
+					local fx, fz = b[1] - a[1], b[3] - a[3]
+					local len = math.sqrt(fx * fx + fz * fz)
+					if len > 1 and (fx * heading.X + fz * heading.Z) / len > 0.35 then
+						local score = math.sqrt(d2) - math.min(#t - i, 40) * 0.3
+						if not bestScore or score < bestScore then best, bestScore = { t, i }, score end
+					end
+				end
+			end
+		end
+		if not best then return nil end
+		local t, i = best[1], best[2]
+		local q = t[math.min(i + 4, #t)]
+		local d = Vector3.new(q[1] - pos.X, 0, q[3] - pos.Z)
+		return d.Magnitude > 1 and d.Unit or nil
+	end
+
+	-- jalur bawaan game: folder berisi titik bernomor (dipakai untuk "Kemajuan Jalur")
+	local path, pathBox = {}, nil
+	local function loadGamePath()
+		for _, root in ipairs({ Workspace, game:GetService("ReplicatedStorage") }) do
+			for _, box in ipairs(root:GetDescendants()) do
+				local n = (box:IsA("Folder") or box:IsA("Model")) and string.lower(box.Name)
+				if n and (n:find("path") or n:find("waypoint") or n:find("spline") or n:find("track") or n:find("route") or n:find("progress") or n:find("center")) then
+					local list = {}
+					for _, c in ipairs(box:GetChildren()) do
+						local num = tonumber(c.Name:match("(%d+)%s*$"))
+						local p = (c:IsA("BasePart") and c.Position) or (c:IsA("Attachment") and c.WorldPosition)
+							or (c:IsA("Vector3Value") and c.Value) or (c:IsA("CFrameValue") and c.Value.Position)
+						if num and p then table.insert(list, { num = num, p = p }) end
+					end
+					if box == pathBox then
+						local have = {}
+						for _, n in ipairs(path) do have[n.num] = true end
+						for _, n in ipairs(list) do
+							if not have[n.num] then table.insert(path, n) end
+						end
+						table.sort(path, function(a, b) return a.num < b.num end)
+					elseif #list >= 20 and #list > #path then
+						pathBox = box
+						table.sort(list, function(a, b) return a.num < b.num end)
+						path = list
+					end
+				end
+			end
+		end
+	end
+
+	local function followPath(pos, heading)
+		local index, best = nil, 60
+		for i, node in ipairs(path) do
+			local d = (node.p - pos).Magnitude
+			if d < best then index, best = i, d end
+		end
+		if not index then return nil end
+		for i = index + 1, math.min(index + 30, #path) do
+			local d = Vector3.new(path[i].p.X - pos.X, 0, path[i].p.Z - pos.Z)
+			if d.Magnitude >= 18 then
+				return d.Unit:Dot(heading) > -0.3 and d.Unit or nil
+			end
+		end
+		return nil
+	end
+
+	local nextCp, slowSince, gates, goal, arrows, lastScan = 1, nil, {}, nil, {}, 0
+
+	-- peta lintasan: petak 7 stud berisi aspal / rintangan, lalu dicari rute (A*)
+	local CELL = 7
+	local cells, cellsAt, route, routeAt, surfaces = {}, 0, {}, 0, {}
+	local dead, backUntil = {}, 0
+
+	local function signature(hit)
+		if hit.Instance:IsA("Terrain") then return "T" .. hit.Material.Name end
+		local c = hit.Instance.Color
+		return hit.Material.Name .. math.floor(c.R * 8) .. math.floor(c.G * 8) .. math.floor(c.B * 8)
+	end
+
+	local function planRoute(body, heading, target)
+		local params = RaycastParams.new()
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		local ignore = body:GetConnectedParts(true)
+		table.insert(ignore, body)
+		table.insert(ignore, LP.Character)
+		params.FilterDescendantsInstances = ignore
+		params.RespectCanCollide = true
+
+		local pos = body.Position
+		local under = Workspace:Raycast(pos, Vector3.new(0, -14, 0), params)
+		if not under then return end
+		-- jenis aspal baru diterima hanya kalau kart masih di rute
+		local onRoute = #route == 0
+		for _, p in ipairs(route) do
+			if (p - under.Position).Magnitude < CELL * 1.5 then onRoute = true break end
+		end
+		if onRoute then surfaces[signature(under)] = true end
+
+		if os.clock() - cellsAt > 5 then cells, cellsAt = {}, os.clock() end
+		local function cell(x, z, y)
+			local key = x .. ":" .. z .. ":" .. math.floor(y / 20)
+			if cells[key] == nil then
+				local hit = Workspace:Raycast(Vector3.new(x * CELL, y + 9, z * CELL), Vector3.new(0, -22, 0), params)
+				cells[key] = (hit and hit.Normal.Y > 0.6 and surfaces[signature(hit)]) and hit.Position or false
+			end
+			return cells[key]
+		end
+
+		local sx, sz = math.floor(pos.X / CELL + 0.5), math.floor(pos.Z / CELL + 0.5)
+		local start = { x = sx, z = sz, p = under.Position, cost = 0 }
+		start.score = (start.p - target).Magnitude
+		local open, seen, best = { start }, { [sx .. ":" .. sz] = true }, start
+		for count = 1, 700 do
+			if #open == 0 then break end
+			local bi = 1
+			for i = 2, #open do
+				if open[i].score < open[bi].score then bi = i end
+			end
+			local cur = table.remove(open, bi)
+			if (cur.p - target).Magnitude < (best.p - target).Magnitude then best = cur end
+			if (cur.p - target).Magnitude < CELL * 1.5 or cur.cost > 260 then best = cur break end
+			for dx = -1, 1 do
+				for dz = -1, 1 do
+					local x, z = cur.x + dx, cur.z + dz
+					local k = x .. ":" .. z
+					local forward = cur ~= start or (dx * heading.X + dz * heading.Z) > -0.2
+					if os.clock() < backUntil then forward = true end
+					if not seen[k] and forward and not (dead[k] and os.clock() < dead[k]) then
+						local p = cell(x, z, cur.p.Y)
+						if p and math.abs(p.Y - cur.p.Y) < 7 then
+							local from, to = cur.p + Vector3.new(0, 2.5, 0), p + Vector3.new(0, 2.5, 0)
+							local wall = Workspace:Raycast(from, to - from, params)
+							if not (wall and math.abs(wall.Normal.Y) < 0.6) then
+								seen[k] = true
+								-- petak di pinggir aspal / dekat tembok lebih mahal: rute di tengah
+								local edge = 0
+								for _, o in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
+									if not cell(x + o[1], z + o[2], p.Y) then edge += 6 end
+								end
+								local cost = cur.cost + (p - cur.p).Magnitude + edge
+								table.insert(open, { x = x, z = z, p = p, cost = cost, from = cur,
+									score = cost * 0.6 + (p - target).Magnitude })
+							end
+						end
+					end
+				end
+			end
+			if count % 120 == 0 then task.wait() end
+		end
+		local found = {}
+		while best do
+			table.insert(found, 1, best.p)
+			best = best.from
+		end
+		route = found
+	end
+
+	local function followRoute(body, heading, target)
+		if os.clock() - routeAt > 0.7 then
+			routeAt = os.clock()
+			planRoute(body, heading, target or (body.Position + heading * 200))
+		end
+		local pos, near, best = body.Position, 1, math.huge
+		for i, p in ipairs(route) do
+			local d = (p - pos).Magnitude
+			if d < best then near, best = i, d end
+		end
+		-- bidik jauh di jalan lurus, dekat di tikungan tajam
+		local function bend(i)
+			local a, b, c = route[i], route[i + 2], route[i + 4]
+			if not (a and b and c) then return 1 end
+			local u, v = Vector3.new(b.X - a.X, 0, b.Z - a.Z), Vector3.new(c.X - b.X, 0, c.Z - b.Z)
+			return (u.Magnitude > 0 and v.Magnitude > 0) and u.Unit:Dot(v.Unit) or 1
+		end
+		local sharp = math.min(bend(near), bend(near + 2))
+		State.McSharp = sharp < 0.5
+		local aim = route[math.min(near + (State.McSharp and 2 or 4), #route)]
+		if not aim or best > 25 then return nil end
+		local d = Vector3.new(aim.X - pos.X, 0, aim.Z - pos.Z)
+		return d.Magnitude > 3 and d.Unit or nil
+	end
+	-- rute rekaman satu putaran: paling akurat
+	local LAPFILE = "verx_cart_putaran.json"
+	local lap, lapIndex = {}, nil
+	pcall(function()
+		if isfile(LAPFILE) then lap = HttpService:JSONDecode(readfile(LAPFILE)) end
+	end)
+	local function lapPos(i) return Vector3.new(lap[i][1], lap[i][2], lap[i][3]) end
+
+	local function followLap(body, hum)
+		local pos = body.Position
+		local function nearest(from, to)
+			local index, best = nil, math.huge
+			for i = math.max(1, from), math.min(#lap, to) do
+				local d = (lapPos(i) - pos).Magnitude
+				if d < best then index, best = i, d end
+			end
+			return index, best
+		end
+		local index, dist = nearest((lapIndex or 1) - 3, (lapIndex or 1) + 25)
+		if not lapIndex or dist > 30 then index, dist = nearest(1, #lap) end
+		if not index or dist > 40 then return false end
+		lapIndex = index
+
+		local speed = tonumber(State.McBoost) or 130
+		local reach = math.clamp(speed * 0.12, 7, 18)
+		local aim = index
+		while aim < #lap and (lapPos(aim) - pos).Magnitude < reach do aim += 1 end
+		-- melambat kalau di depan ada belokan
+		local far = math.min(aim + 6, #lap)
+		local a, b = lapPos(aim) - lapPos(index), lapPos(far) - lapPos(aim)
+		if a.Magnitude > 1 and b.Magnitude > 1 then speed *= math.clamp(a.Unit:Dot(b.Unit), 0.4, 1) end
+
+		local d = lapPos(aim) - pos
+		local flat = Vector3.new(d.X, 0, d.Z)
+		if flat.Magnitude < 1 then return true end
+		local dir = flat.Unit
+		drive(body, 1, -body.CFrame.LookVector:Cross(dir).Y * 2)
+		if body ~= rootOf(LP) then
+			body.AssemblyLinearVelocity = Vector3.new(dir.X * speed, body.AssemblyLinearVelocity.Y, dir.Z * speed)
+			body.AssemblyAngularVelocity = Vector3.new(0, body.CFrame.LookVector:Cross(dir).Y * 8, 0)
+		else
+			hum:MoveTo(pos + dir * 10)
+		end
+		if d.Y > 3.5 then hum.Jump = body == rootOf(LP) end
+		return true
+	end
+
+	local function drive(seat, gas, turn)
+		if seat and seat:IsA("VehicleSeat") then
+			seat.ThrottleFloat = gas
+			seat.SteerFloat = math.clamp(turn, -1, 1)
+		end
+	end
+
+	local recordId = 0
+	local function record(on)
+		recordId += 1
+		local id = recordId
+		if not on then
+			if #lap > 20 then
+				pcall(function() writefile(LAPFILE, HttpService:JSONEncode(lap)) end)
+				note("Putaran tersimpan: " .. #lap .. " titik")
+			end
+			return
+		end
+		State.McRace = false
+		lap, lapIndex = {}, nil
+		note("Merekam. Kemudikan dari START sampai GOAL, lalu matikan")
+		task.spawn(function()
+			while Hub.Running and State.McRec and recordId == id do
+				local hum, root = humOf(LP), rootOf(LP)
+				if hum and root then
+					local p = (hum.SeatPart or root).Position
+					local gap = #lap > 0 and (p - lapPos(#lap)).Magnitude
+					if not gap then
+						table.insert(lap, { p.X, p.Y, p.Z })
+					elseif gap > 60 then
+						-- jatuh / dikembalikan game: buang bagian setelah titik respawn
+						local index, best = #lap, math.huge
+						for i = 1, #lap do
+							local d = (lapPos(i) - p).Magnitude
+							if d < best then index, best = i, d end
+						end
+						for i = #lap, index + 1, -1 do lap[i] = nil end
+					elseif gap >= 4 then
+						table.insert(lap, { p.X, p.Y, p.Z })
+					end
+				end
+				task.wait(0.05)
+			end
+		end)
+	end
+
+	-- isi kart: jumlah penumpang dan kursi kosong
+	local function cartInfo(seat)
+		local model = seat.Parent
+		for _ = 1, 3 do
+			if not model or model == Workspace then break end
+			local seats, riders, free = 0, 0, nil
+			for _, d in ipairs(model:GetDescendants()) do
+				if (d:IsA("Seat") or d:IsA("VehicleSeat")) and (d.Position - seat.Position).Magnitude < 14 then
+					seats += 1
+					if d.Occupant then riders += 1 else free = free or d end
+				end
+			end
+			if seats >= 2 then return riders, free end
+			model = model.Parent
+		end
+		return nil
+	end
+
+	local tried = {}
+	local function findPartner()
+		local hum, root = humOf(LP), rootOf(LP)
+		if not hum or not root then return end
+		if hum.SeatPart then
+			if cartInfo(hum.SeatPart) == 1 then note("Menunggu partner naik ke kart kamu") task.wait(10) end
+			return
+		end
+		local loner
+		for _, plr in ipairs(Players:GetPlayers()) do
+			local h, r = humOf(plr), rootOf(plr)
+			if plr ~= LP and h and r and os.clock() - (tried[plr] or -60) > 30 then
+				if h.SeatPart then
+					local riders, free = cartInfo(h.SeatPart)
+					if riders == 1 and free then
+						tried[plr] = os.clock()
+						LP.Character:PivotTo(free.CFrame + Vector3.new(0, 2, 0))
+						task.wait(0.3)
+						free:Sit(hum)
+						note("Gabung kart " .. plr.DisplayName)
+						return
+					end
+				else
+					loner = loner or plr
+				end
+			end
+		end
+		if loner then
+			tried[loner] = os.clock()
+			LP.Character:PivotTo(rootOf(loner).CFrame * CFrame.new(3, 1, 0))
+			note("Belum punya pasangan: " .. loner.DisplayName)
+			task.wait(8)
+		end
+	end
+
+	-- scan awal 30 detik, sekali per sesi, sebelum kart dijalankan
+	local mapScanned, scanDoneAt = false, nil
+	local function firstScan()
+		for left = 30, 1, -1 do
+			if not State.McRace or not Hub.Running then return end
+			if left % 5 == 0 then
+				if left == 30 then note("Scan map dulu 30 detik...") end
+				if #path == 0 then loadGamePath() end
+				for _, g in ipairs(gates) do
+					pcall(function() LP:RequestStreamAroundAsync(g.part.Position, 1) end)
+				end
+			end
+			task.wait(1)
+		end
+		mapScanned = true
+		scanDoneAt = os.clock()
+		note("Scan selesai: " .. #gates .. "/22 CP, " .. #path .. " titik jalur. Kemudi otomatis mulai")
+	end
+
+	-- tersesat: kembalikan kart ke tengah jalan yang sudah dilewati
+	local safe, lostSince, lastPos, stuckCount, stuckAt = {}, nil, nil, 0, 0
+	local lastSpot, roadSig = nil, nil
+
+	local function ground(body, pos)
+		local params = RaycastParams.new()
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		local ignore = body:GetConnectedParts(true)
+		table.insert(ignore, body)
+		table.insert(ignore, LP.Character)
+		params.FilterDescendantsInstances = ignore
+		params.RespectCanCollide = true
+		return Workspace:Raycast(pos, Vector3.new(0, -14, 0), params)
+	end
+
+	local function rescue(body)
+		local pos = body.Position
+		-- dipindah game (finish / respawn): lupakan jejak lama
+		if lastPos and (pos - lastPos).Magnitude > 150 then safe, lapIndex, roadSig = {}, nil, nil end
+		lastPos = pos
+
+		local hit = ground(body, pos)
+		local sig = hit and signature(hit)
+		local lost
+		if #lap > 20 and lapIndex then
+			lost = (lapPos(lapIndex) - pos).Magnitude > 35
+		else
+			lost = not hit or (roadSig ~= nil and sig ~= roadSig)
+		end
+
+		-- simpan titik hanya kalau kiri dan kanannya juga jalan (posisi tengah)
+		if hit and body.AssemblyLinearVelocity.Magnitude > 12 then
+			local right = body.CFrame.RightVector * 5
+			local a, b = ground(body, pos + right), ground(body, pos - right)
+			if a and b and signature(a) == sig and signature(b) == sig then
+				roadSig, lost = sig, false
+				local last = safe[#safe]
+				if not last or (pos - last).Magnitude > 8 then
+					table.insert(safe, pos)
+					if #safe > 40 then table.remove(safe, 1) end
+				end
+			end
+		end
+
+		lostSince = lost and (lostSince or os.clock()) or nil
+		if not (stuckCount >= 3 or (lostSince and os.clock() - lostSince > 3)) then return false end
+
+		local spot, ahead
+		if #lap > 20 and lapIndex then
+			spot, ahead = lapPos(lapIndex), lapPos(math.min(lapIndex + 3, #lap))
+		else
+			local i = math.max(1, #safe - 3)
+			spot, ahead = safe[i], safe[i + 1]
+		end
+		lostSince, stuckCount = nil, 0
+		if not spot then return false end
+		-- kalau balik ke titik yang sama terus, anggap permukaan jalannya memang berubah
+		if lastSpot and (lastSpot - spot).Magnitude < 4 then roadSig = nil end
+		lastSpot = spot
+
+		local up = spot + Vector3.new(0, 2, 0)
+		local look = ahead and Vector3.new(ahead.X - spot.X, 0, ahead.Z - spot.Z)
+		body.CFrame = (look and look.Magnitude > 1) and CFrame.lookAt(up, up + look) or (body.CFrame - pos + up)
+		body.AssemblyLinearVelocity = Vector3.zero
+		body.AssemblyAngularVelocity = Vector3.zero
+		route, routeAt, lastPos = {}, 0, up
+		note("Tersesat, dikembalikan ke jalan sebelumnya")
+		task.wait(0.5)
+		return true
+	end
+
+	local function race()
+		if not mapScanned then firstScan() return end
+		local hum, root = humOf(LP), rootOf(LP)
+		if not hum or not root then return end
+		if not hum.SeatPart then
+			note("Naik kart dulu, nanti jalan sendiri")
+			task.wait(2)
+			return
+		end
+		if cartInfo(hum.SeatPart) == 1 then
+			drive(hum.SeatPart, 0, 0)
+			note("Menunggu partner (minimal 2 pemain)")
+			task.wait(2)
+			return
+		end
+		if rescue(hum.SeatPart) then return end
+		if #lap > 20 and followLap(hum.SeatPart or root, hum) then return end
+		local seat = hum.SeatPart
+		local body = seat or root
+
+		-- CP tujuan: yang terdekat di depan, lalu GOAL
+		local target
+		for _, g in ipairs(gates) do
+			if g.num >= nextCp and g.part.Parent then
+				if (g.part.Position - body.Position).Magnitude < 22 then nextCp = g.num + 1
+				else target = g.part.Position break end
+			end
+		end
+		if not target and goal and (nextCp > 22 or #gates == 0) then target = goal.Position end
+		if goal and (goal.Position - body.Position).Magnitude < 12 then nextCp = 1 roadName = nil end
+
+		local look = body.CFrame.LookVector
+		local heading = Vector3.new(look.X, 0, look.Z).Unit
+		local dir, road = followPath(body.Position, heading), 3
+		if not dir then dir = followRoute(body, heading, target) end
+		if not dir then dir = followTrail(body.Position, heading, target) end
+		if not dir then dir, road = steer(body, heading, target, arrows) end
+		local speed = (tonumber(State.McBoost) or 130) * (road >= 3 and 1 or road == 2 and 0.65 or 0.35)
+		-- rem di tikungan
+		speed *= math.clamp(dir:Dot(heading), 0.35, 1)
+		if State.McSharp then speed = math.min(speed, 35) end
+		speed = math.min(speed, 60) -- tanpa rekaman putaran jangan terlalu kencang
+		local params = RaycastParams.new()
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		local ignore = body:GetConnectedParts(true)
+		table.insert(ignore, body)
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr.Character then table.insert(ignore, plr.Character) end
+		end
+		params.FilterDescendantsInstances = ignore
+		params.RespectCanCollide = true
+		local wall = Workspace:Raycast(body.Position, dir * math.max(14, speed * 0.4), params)
+		if wall and math.abs(wall.Normal.Y) < 0.6 then
+			dir = steer(body, heading, target, arrows)
+			speed = math.min(speed, 25)
+		end
+
+		if seat then
+			seat.AssemblyLinearVelocity = Vector3.new(dir.X * speed, seat.AssemblyLinearVelocity.Y, dir.Z * speed)
+			seat.AssemblyAngularVelocity = Vector3.new(0, heading:Cross(dir).Y * 6, 0)
+			drive(seat, 1, -heading:Cross(dir).Y * 2)
+		else
+			hum:MoveTo(root.Position + dir * 12)
+		end
+
+		-- tersangkut: mundur sebentar
+		if body.AssemblyLinearVelocity.Magnitude < 4 then
+			slowSince = slowSince or os.clock()
+			if os.clock() - slowSince > 2.5 then
+				-- buntu: tandai petak di depan, mundur, cari jalan lain
+				for d = CELL, CELL * 3, CELL do
+					local p = body.Position + heading * d
+					dead[math.floor(p.X / CELL + 0.5) .. ":" .. math.floor(p.Z / CELL + 0.5)] = os.clock() + 40
+				end
+				backUntil, route, routeAt = os.clock() + 4, {}, 0
+				stuckCount = os.clock() - stuckAt < 20 and stuckCount + 1 or 1
+				stuckAt = os.clock()
+				if seat then drive(seat, -1, 0) seat.AssemblyLinearVelocity = -heading * 30
+				else hum:MoveTo(root.Position - heading * 10) hum.Jump = true end
+				slowSince = nil
+				task.wait(0.6)
+			end
+		else
+			slowSince = nil
+		end
+	end
+
+	-- scan map tiap 5 detik: CP jauh ditambahkan saat areanya termuat, lalu disimpan
+	task.spawn(function()
+		local CPFILE = "verx_cart_cp.json"
+		local db, shown, beat = {}, 0, nil
+		pcall(function()
+			if isfile(CPFILE) then db = HttpService:JSONDecode(readfile(CPFILE)) end
+		end)
+		while Hub.Running do
+			local ok, err = pcall(function()
+				local found, finish, signs = trackSensors()
+				for _, g in ipairs(found) do
+					local p = g.part.Position
+					db[tostring(g.num)] = { p.X, p.Y, p.Z }
+				end
+				if finish then db.goal = { finish.Position.X, finish.Position.Y, finish.Position.Z } end
+				arrows = signs
+				local list, count = {}, 0
+				for num = 1, 22 do
+					local p = db[tostring(num)]
+					if p then
+						count += 1
+						table.insert(list, { num = num, part = { Parent = true, Position = Vector3.new(p[1], p[2], p[3]) } })
+					end
+				end
+				gates = list
+				goal = db.goal and { Position = Vector3.new(db.goal[1], db.goal[2], db.goal[3]) } or nil
+				loadGamePath() -- lanjutkan scan sebelumnya
+				if count + #path > shown then
+					shown = count + #path
+					pcall(function() writefile(CPFILE, HttpService:JSONEncode(db)) end)
+				end
+				if State.McRace and scanDoneAt and os.clock() - (beat or scanDoneAt) >= 30 then
+					beat = os.clock()
+					note("Scan aktif: " .. count .. "/22 CP, rute " .. #route .. " petak")
+				end
+			end)
+			if not ok then note("Scan error, diulang: " .. tostring(err):sub(-80)) end
+			task.wait(5)
+		end
+	end)
+
+	local robux = { "robux", "gamepass", "premium", "devproduct", "donat" }
+	local visited = {}
+	local function goUgc()
+		local root, hum = rootOf(LP), humOf(LP)
+		if not root or not hum then return end
+		for _, d in ipairs(Workspace:GetDescendants()) do
+			local name = string.lower(d.Name)
+			local part = name:find("ugc") and not visited[d] and partOf(d)
+			local full = string.lower(d:GetFullName())
+			local paid = false
+			for _, w in ipairs(robux) do if full:find(w, 1, true) then paid = true end end
+			if part and not paid then
+				visited[d] = true
+				hum.Sit = false
+				task.wait(0.2)
+				LP.Character:PivotTo(part.CFrame + Vector3.new(0, 4, 0))
+				task.wait(0.5)
+				if typeof(firetouchinterest) == "function" and part:FindFirstChildWhichIsA("TouchTransmitter") then
+					firetouchinterest(rootOf(LP), part, 0)
+					firetouchinterest(rootOf(LP), part, 1)
+				end
+				note("Sampai di lokasi UGC: " .. d.Name)
+				return
+			end
+		end
+		table.clear(visited)
+		note("Sensor UGC belum ditemukan di area yang termuat")
+	end
+
+	local function loop(key, wait, fn)
+		task.spawn(function()
+			while Hub.Running do
+				if State[key] then pcall(fn) task.wait(wait) else task.wait(0.4) end
+			end
+		end)
+	end
+	State.McRace, State.McUgc, State.McRejoin = false, false, State.McRejoin or false
+	State.McBoost = tonumber(State.McBoost) or 130
+	loop("McRace", 0.03, race)
+	loop("McUgc", 8, goUgc)
+	State.McPartner = false
+	loop("McPartner", 3, findPartner)
+
+	-- anti disconnect: masuk lagi otomatis kalau koneksi terputus
+	track(game:GetService("GuiService").ErrorMessageChanged:Connect(function(msg)
+		if State.McRejoin and msg ~= "" then
+			task.wait(3)
+			pcall(function() game:GetService("TeleportService"):Teleport(game.PlaceId, LP) end)
+		end
+	end))
+
+	local function antiDelay(on)
+		if not on then return end
+		game:GetService("Lighting").GlobalShadows = false
+		for _, d in ipairs(Workspace:GetDescendants()) do
+			if d:IsA("ParticleEmitter") or d:IsA("Trail") or d:IsA("Smoke") or d:IsA("Fire") or d:IsA("Sparkles") then
+				d.Enabled = false
+			end
+		end
+	end
+
+	addToggle("McRaceTab", "Auto Race to Finish", "Scan 30 detik, lalu kart jalan sendiri", "McRace", 50.1, function(on) if not on then local h = humOf(LP); drive(h and h.SeatPart, 0, 0) end; lapIndex = nil; nextCp, roadName = 1, nil; route, surfaces, cells = {}, {}, {} end, "All")
+	local info = addButton("McRaceTab", 50.15, "Scan Jalur (simpan data lintasan)", "All")
+	track(info.MouseButton1Click:Connect(function()
+		loadGamePath()
+		local out = { "titik jalur game: " .. #path, "titik rekaman sendiri: " .. total }
+		for _, root in ipairs({ Workspace, game:GetService("ReplicatedStorage") }) do
+			for _, d in ipairs(root:GetDescendants()) do
+				local kids = d:GetChildren()
+				if (d:IsA("Folder") or d:IsA("Model")) and #kids >= 15 then
+					table.insert(out, d:GetFullName() .. " | " .. #kids .. " | " .. kids[1].ClassName .. " " .. kids[1].Name .. ", " .. kids[2].Name)
+				end
+			end
+		end
+		local ok = pcall(function() writefile("VERX_scan_jalur.txt", table.concat(out, "\n")) end)
+		note((#path > 0 and ("Jalur game ditemukan: " .. #path .. " titik. ") or "Jalur game belum ketemu. ") .. (ok and "File VERX_scan_jalur.txt tersimpan" or ""))
+	end))
+	State.McRec = false
+	addToggle("McRaceTab", "Rekam Putaran", "ON: kemudikan 1 putaran. OFF: simpan", "McRec", 50.05, record, "All")
+	addSliderControl("McRaceTab", "Kecepatan Kart", 40, 300, State.McBoost, 5, 50.2, function(v) State.McBoost = v; save() end)
+	addToggle("McRaceTab", "Auto Cari Partner", "Cari pemain yang belum punya pasangan", "McPartner", 50.25, nil, "All")
+	-- teleport ke pemain: pilih dulu, lalu teleport
+	local picked
+	local pick = addButton("McRaceTab", 50.26, "Pilih Player (ketuk untuk ganti)", "All")
+	track(pick.MouseButton1Click:Connect(function()
+		local list = {}
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr ~= LP then table.insert(list, plr) end
+		end
+		if #list == 0 then picked = nil note("Belum ada pemain lain") return end
+		local i = table.find(list, picked) or 0
+		picked = list[i % #list + 1]
+		note("Dipilih: " .. picked.DisplayName .. " (@" .. picked.Name .. ")")
+	end))
+	local go = addButton("McRaceTab", 50.27, "Teleport ke Player", "All")
+	track(go.MouseButton1Click:Connect(function()
+		local hum, target = humOf(LP), picked and picked.Parent and rootOf(picked)
+		if not hum or not rootOf(LP) then return end
+		if not target then note("Pilih player dulu") return end
+		safe, lastPos, lostSince, lapIndex = {}, nil, nil, nil -- jangan dianggap tersesat
+		drive(hum.SeatPart, 0, 0)
+		hum.Sit = false
+		task.wait(0.2)
+		LP.Character:PivotTo(target.CFrame * CFrame.new(3, 1, 0))
+		note("Teleport ke " .. picked.DisplayName)
+	end))
+	addToggle("McRaceTab", "Auto TP UGC", "Teleport ke sensor lokasi UGC", "McUgc", 50.3, nil, "All")
+	addToggle("McRaceTab", "Anti Delay", "Matikan efek berat (rejoin untuk mengembalikan)", "AntiLag", 50.4, antiDelay, "All")
+	addToggle("McRaceTab", "Anti Reconnect", "Preload area, hindari Gameplay Paused", "AntiReconnect", 50.5, nil, "All")
+	addToggle("McRaceTab", "Anti Disconnect", "Anti AFK + masuk lagi kalau terputus", "McRejoin", 50.6, function(on)
+		State.AntiAFK = on
+	end, "All")
+	if State.AntiLag then antiDelay(true) end
+	activeTab = "McRaceTab"
+	refreshView()
+end)()
+
+---------------------------------------------------------------------
+-- INISIALISASI AKHIR
+---------------------------------------------------------------------
+if State.AutoCheckpoint then
+	task.defer(startAutoCheckpointSequence)
 end
+if State.CustomFog then
+	task.defer(function() applyCustomFog(true) end)
+end
+if State.VisualHD then
+	task.defer(applyShaderSystem)
+end
+applyLanguageToUI(win)
+;(function()
+	if not string.lower(CurrentMapName):find("opah") then return end
+	State.AutoCheckpoint = false
+	Hub.OnlyTabs = { OpahTab = true, Overview = true, Teleport = true, Sistem = true, LiveChat = true }
+	Hub.TabNames = { OpahTab = "Opah Escape" }
+	createTabButton("OpahTab", "Opah Escape", 1, "OpahTab")
+
+	local function note(text)
+		pcall(Notify, { title = "Opah Escape", key = "verx_opah", dur = 3, lines = { { "info", text } } })
+	end
+
+	local function has(s, words)
+		s = string.lower(s)
+		for _, w in ipairs(words) do
+			if s:find(w, 1, true) then return true end
+		end
+		return false
+	end
+
+	local KEY = { "key", "kunci" }
+	local LOCK = { "padlock", "gembok", "lock", "exit", "keluar", "escape", "maindoor", "frontdoor" }
+	local AVOID = { "buy", "beli", "robux", "revive", "skip", "shop", "toko", "donat", "hide", "sembunyi", "lobby" }
+
+	local function partOf(o)
+		if o:IsA("BasePart") then return o end
+		if o:IsA("ProximityPrompt") then
+			local p = o.Parent
+			if p and p:IsA("Attachment") then p = p.Parent end
+			return p and p:IsA("BasePart") and p or p and p:FindFirstChildWhichIsA("BasePart", true)
+		end
+		return nil
+	end
+
+	local function describe(o)
+		local s = o:GetFullName():gsub("^Workspace%.", "")
+		if o:IsA("ProximityPrompt") then s = s .. " " .. o.ActionText .. " " .. o.ObjectText end
+		return s
+	end
+
+	-- auto scan map: sensor kunci, gembok/pintu keluar, dan misi
+	local keys, locks, tasks, tried = {}, {}, {}, {}
+	local report = {}
+	local function scanMap()
+		keys, locks, tasks, report = {}, {}, {}, {}
+		for _, d in ipairs(Workspace:GetDescendants()) do
+			local prompt = d:IsA("ProximityPrompt") and d.Enabled
+			local click = d:IsA("ClickDetector")
+			local touch = d:IsA("TouchTransmitter")
+			if prompt or click or touch then
+				local obj = prompt and d or d.Parent
+				local text = describe(obj)
+				if partOf(obj) and not has(text, AVOID) and not Players:GetPlayerFromCharacter(obj:FindFirstAncestorOfClass("Model")) then
+					local kind
+					if has(text, LOCK) then kind = "GEMBOK/PINTU" table.insert(locks, obj)
+					elseif has(text, KEY) and not has(text, { "keyboard", "monkey" }) then kind = "KUNCI" table.insert(keys, obj)
+					elseif prompt or click then kind = "MISI" table.insert(tasks, obj) end
+					if kind then
+						local pos = partOf(obj).Position
+						table.insert(report, string.format("%s | %s | %s | %d, %d, %d", kind, d.ClassName, text, pos.X, pos.Y, pos.Z))
+					end
+				end
+			end
+		end
+	end
+
+	local function heldKey()
+		for _, box in ipairs({ LP.Character, LP:FindFirstChildOfClass("Backpack") }) do
+			for _, t in ipairs(box and box:GetChildren() or {}) do
+				if t:IsA("Tool") and has(t.Name, KEY) then return t end
+			end
+		end
+		return nil
+	end
+
+	-- pilih sensor terdekat yang belum dicoba dalam 15 detik
+	local function nearest(list)
+		local root, best, dist = rootOf(LP), nil, math.huge
+		if not root then return nil end
+		for _, o in ipairs(list) do
+			local p = o.Parent and partOf(o)
+			if p and os.clock() - (tried[o] or -60) > 15 then
+				local m = (p.Position - root.Position).Magnitude
+				if m < dist then best, dist = o, m end
+			end
+		end
+		return best
+	end
+
+	local function use(o)
+		local part, root = partOf(o), rootOf(LP)
+		if not part or not root then return end
+		tried[o] = os.clock()
+		LP.Character:PivotTo(CFrame.new(part.Position + Vector3.new(0, 3, 0)))
+		task.wait(0.5)
+		if o:IsA("ProximityPrompt") then
+			if fireproximityprompt then
+				fireproximityprompt(o)
+			else
+				o:InputHoldBegin()
+				task.wait(o.HoldDuration + 0.1)
+				o:InputHoldEnd()
+			end
+			task.wait(o.HoldDuration + 0.3)
+		elseif o:FindFirstChildOfClass("ClickDetector") then
+			if fireclickdetector then fireclickdetector(o:FindFirstChildOfClass("ClickDetector")) end
+		elseif firetouchinterest then
+			firetouchinterest(rootOf(LP), part, 0)
+			firetouchinterest(rootOf(LP), part, 1)
+		end
+	end
+
+	local gotKey = false
+	local function step()
+		local hum = humOf(LP)
+		if not hum or hum.Health <= 0 then gotKey, tried = false, {} return end
+		scanMap()
+		local tool = heldKey()
+		if tool then
+			gotKey = true
+			if tool.Parent ~= LP.Character then hum:EquipTool(tool) end
+			local lock = nearest(locks)
+			if lock then note("Buka gembok/pintu") use(lock) end
+			return
+		end
+		local key = nearest(keys)
+		if key then
+			note("Ambil kunci")
+			use(key)
+			gotKey = true
+			return
+		end
+		-- sesudah kunci: kerjakan misi kabur, lalu coba pintu keluar lagi
+		local goal = nearest(tasks) or gotKey and nearest(locks)
+		if goal then
+			note((gotKey and "Misi: " or "Cari kunci di: ") .. goal.Parent.Name)
+			use(goal)
+		else
+			note("Kunci belum terdeteksi, scan ulang...")
+		end
+	end
+
+	-- anti jumpscare: sembunyikan gambar dan matikan suaranya
+	local SCARE = { "jumpscare", "jump_scare", "jump scare", "jumpscar", "scare" }
+	local function block(o)
+		if not State.OpahNoScare or not has(o:GetFullName(), SCARE) then return end
+		pcall(function()
+			if o:IsA("ScreenGui") then o.Enabled = false
+				track(o:GetPropertyChangedSignal("Enabled"):Connect(function()
+					if State.OpahNoScare and o.Enabled then o.Enabled = false end
+				end))
+			elseif o:IsA("GuiObject") then o.Visible = false
+				track(o:GetPropertyChangedSignal("Visible"):Connect(function()
+					if State.OpahNoScare and o.Visible then o.Visible = false end
+				end))
+			elseif o:IsA("Sound") then o.Volume = 0 o:Stop()
+				track(o.Played:Connect(function()
+					if State.OpahNoScare then o:Stop() end
+				end))
+			end
+		end)
+	end
+	local watched = { LP:WaitForChild("PlayerGui"), Workspace.CurrentCamera, game:GetService("SoundService") }
+	for _, box in ipairs(watched) do
+		track(box.DescendantAdded:Connect(function(o) task.defer(block, o) end))
+	end
+
+	State.OpahKey, State.OpahNoScare = false, false
+	addToggle("OpahTab", "Auto Unlock Key", "Scan kunci, buka gembok, lanjut misi", "OpahKey", 50.1, function() tried, gotKey = {}, false end, "All")
+	addToggle("OpahTab", "Anti Jumpscare", "Sembunyikan gambar dan suara kaget", "OpahNoScare", 50.2, function(on)
+		if not on then return end
+		for _, box in ipairs(watched) do
+			for _, o in ipairs(box:GetDescendants()) do block(o) end
+		end
+	end, "All")
+
+	local save = addButton("OpahTab", 50.3, "Scan Map Detail (simpan laporan)", "All")
+	track(save.MouseButton1Click:Connect(function()
+		scanMap()
+		local ok = writefile and pcall(writefile, "VerxOpahScan.txt", table.concat(report, "\n"))
+		note("Kunci " .. #keys .. ", gembok/pintu " .. #locks .. ", misi " .. #tasks .. (ok and ". Tersimpan: VerxOpahScan.txt" or ". Laporan gagal disimpan"))
+	end))
+
+	task.spawn(function()
+		while Hub.Running do
+			if State.OpahKey then
+				local ok, err = pcall(step)
+				if not ok then warn("VERX opah: " .. tostring(err)) end
+			end
+			task.wait(1.5)
+		end
+	end)
+end)()
+
+if Hub.updateLangButtons then Hub.updateLangButtons() end
+refreshView()
+Hub.LogMapStatus(CurrentMapName, Hub.IsSupported)
+Notify({
+	title = "VERX HUB v8.29",
+	key = "verx_loaded",
+	dur = 4,
+	lines = {
+		{ "ok", "Siap digunakan di " .. tostring(CurrentMapName) },
+		{ "info", "Tekan RightShift untuk sembunyikan/tampilkan GUI" },
+	},
+})
