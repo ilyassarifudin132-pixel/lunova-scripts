@@ -6898,8 +6898,13 @@ applyLanguageToUI(win)
 				local text = describe(obj)
 				if partOf(obj) and not has(text, AVOID) and not Players:GetPlayerFromCharacter(obj:FindFirstAncestorOfClass("Model")) then
 					local kind
-					if has(text, LOCK) then kind = "GEMBOK/PINTU" table.insert(locks, obj)
-					elseif has(text, KEY) and not has(text, { "keyboard", "monkey" }) then kind = "KUNCI" table.insert(keys, obj)
+					local model = obj:FindFirstAncestorOfClass("Model")
+					local own = obj.Name .. " " .. (obj.Parent and obj.Parent.Name or "") .. " " .. (model and model.Name or "")
+					if prompt then own = d.ActionText .. " " .. d.ObjectText .. " " .. own end
+					local fake = has(text, { "musik", "music", "keyboard", "monkey", "clock" })
+					if not fake and has(own, KEY) and not has(own, { "gembok", "padlock", "pintu", "door", "lock" }) then
+						kind = "KUNCI" table.insert(keys, obj)
+					elseif not fake and has(text, LOCK) then kind = "GEMBOK/PINTU" table.insert(locks, obj)
 					elseif prompt or click then kind = "MISI" table.insert(tasks, obj) end
 					if kind then
 						local pos = partOf(obj).Position
@@ -6956,33 +6961,77 @@ applyLanguageToUI(win)
 		end
 	end
 
-	local gotKey = false
+	-- baca tulisan TUJUAN di layar
+	local function objective()
+		local pg = LP:FindFirstChildOfClass("PlayerGui")
+		for _, d in ipairs(pg and pg:GetDescendants() or {}) do
+			if d:IsA("TextLabel") and string.upper(d.Text):find("TUJUAN") then
+				local all = ""
+				for _, t in ipairs(d.Parent:GetDescendants()) do
+					if t:IsA("TextLabel") then all = all .. " " .. t.Text end
+				end
+				return string.lower(all)
+			end
+		end
+		return nil
+	end
+
+	-- pintu depan didahulukan dibanding pintu/gembok lain
+	local function frontDoor()
+		local front = {}
+		for _, o in ipairs(locks) do
+			if o.Parent and has(describe(o), { "pintu depan", "pintudepan", "frontdoor", "front door", "maindoor", "exit", "keluar" }) then
+				table.insert(front, o)
+			end
+		end
+		return nearest(#front > 0 and front or locks)
+	end
+
+	local carrying = false
 	local function step()
 		local hum = humOf(LP)
-		if not hum or hum.Health <= 0 then gotKey, tried = false, {} return end
+		if not hum or hum.Health <= 0 then carrying, tried = false, {} return end
 		scanMap()
+		local goalText = objective()
+		local main = not goalText or goalText:find("kunci") ~= nil
+
+		if not main then
+			local mission = nearest(tasks) or nearest(locks)
+			if mission then note("Misi: " .. mission.Parent.Name) use(mission) end
+			return
+		end
+
+		-- MISI UTAMA: hanya kunci dan pintu depan
 		local tool = heldKey()
-		if tool then
-			gotKey = true
-			if tool.Parent ~= LP.Character then hum:EquipTool(tool) end
-			local lock = nearest(locks)
-			if lock then note("Buka gembok/pintu") use(lock) end
+		if tool and tool.Parent ~= LP.Character then hum:EquipTool(tool) end
+		if tool or carrying then
+			local door = frontDoor()
+			if door then
+				note("Bawa kunci ke pintu depan")
+				use(door)
+				carrying = false
+			else
+				note("Pintu depan belum terdeteksi")
+			end
 			return
 		end
 		local key = nearest(keys)
 		if key then
-			note("Ambil kunci")
+			note("Ambil kunci: " .. key.Parent.Name)
 			use(key)
-			gotKey = true
+			carrying = true
 			return
 		end
-		-- sesudah kunci: kerjakan misi kabur, lalu coba pintu keluar lagi
-		local goal = nearest(tasks) or gotKey and nearest(locks)
-		if goal then
-			note((gotKey and "Misi: " or "Cari kunci di: ") .. goal.Parent.Name)
-			use(goal)
+		local boxes = {}
+		for _, o in ipairs(tasks) do
+			if o.Parent and has(describe(o), { "laci", "drawer", "lemari", "cabinet", "wardrobe", "cupboard" }) then table.insert(boxes, o) end
+		end
+		local box = nearest(boxes)
+		if box then
+			note("Cari kunci di " .. box.Parent.Name)
+			use(box)
 		else
-			note("Kunci belum terdeteksi, scan ulang...")
+			note("Kunci belum terdeteksi. Jalankan Scan Map Detail")
 		end
 	end
 
@@ -7012,7 +7061,7 @@ applyLanguageToUI(win)
 	end
 
 	State.OpahKey, State.OpahNoScare = false, false
-	addToggle("OpahTab", "Auto Unlock Key", "Scan kunci, buka gembok, lanjut misi", "OpahKey", 50.1, function() tried, gotKey = {}, false end, "All")
+	addToggle("OpahTab", "Auto Unlock Key", "Scan kunci, buka gembok, lanjut misi", "OpahKey", 50.1, function() tried, carrying = {}, false end, "All")
 	addToggle("OpahTab", "Anti Jumpscare", "Sembunyikan gambar dan suara kaget", "OpahNoScare", 50.2, function(on)
 		if not on then return end
 		for _, box in ipairs(watched) do
